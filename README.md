@@ -283,7 +283,7 @@ What Sentinel found is available on the context, in both modes:
 
 ```ts
 ctx.sentinel?.matches // [{ rule, code, reason, message, mode, details }]
-ctx.sentinel?.fingerprint // { fsid, time, nonce, signals, detections: { hasCDP: { detected, severity }... } }
+ctx.sentinel?.fingerprint // { fsid, time, nonce, signals, agents, detections: { hasCDP: { detected, severity }... } }
 
 if (ctx.sentinel?.matches.some((match) => match.mode === 'count')) {
   // observed but let through: ask for email verification, add a captcha...
@@ -523,9 +523,9 @@ sentinel.installInertia(http, {
 
 Once enabled, every request to a protected route without a valid token gets a `403`. Each token is accepted once (its nonce is kept in the limiter store) and expires after 60 seconds: the client builds a new one for every request. The age is read from the browser clock, so 5 minutes of error are tolerated both ways (`clockSkewMs`): a wrong clock must not lock a real user out, and the nonce, not the age, stops replays.
 
-The client collects the signals of [FPScanner](https://github.com/antoinevastel/fpscanner) once per page (a Worker, an iframe, WebGL, codecs... up to a few seconds, started by `createSentinel`), and only sends raw signals: the server runs the 21 rules of FPScanner and computes the `fsid`. On top of them, Sentinel compares the user agent of the token with the `User-Agent` header (a token generated in a browser and sent by a script is caught), and flags payloads with most signals blanked.
+The client collects the signals of [FPScanner](https://github.com/antoinevastel/fpscanner) once per page (a Worker, an iframe, WebGL, codecs... up to a few seconds, started by `createSentinel`), and only sends raw signals: the server runs the 21 rules of FPScanner and computes the `fsid`. On top of them, Sentinel compares the user agent of the token with the `User-Agent` header (a token generated in a browser and sent by a script is caught), flags payloads with most signals blanked, and reports the AI agents it recognizes (`aiAgent`).
 
-Only `high` rules block (webdriver, CDP, Playwright, Selenium, context mismatches...). `low` and `medium` ones (SwiftShader, UTC timezone, 800x600 screen, more than 70 CPU threads...) are only reported in `ctx.sentinel.fingerprint.detections` for your own scoring.
+Only `high` rules block (webdriver, CDP, Playwright, Selenium, context mismatches...). `low` and `medium` ones (SwiftShader, UTC timezone, 800x600 screen, more than 70 CPU threads, AI agent...) are only reported in `ctx.sentinel.fingerprint.detections` for your own scoring.
 
 A rule that blocks real users of your app can be ignored with `fingerprint.ignoreRules`, for instance `['hasCDP']` when your users keep DevTools open, which counts as CDP. The rule is still reported in `detections` and in the [evidence](#logging), it just never blocks.
 
@@ -537,7 +537,7 @@ On the server, the `reason` of the error and of the match tells what failed: `E_
 
 - **Attacks spread over many IPs.** Credential stuffing over residential proxies (one attempt per account, one IP per attempt) gets through any limit per IP or per account. Telling bots apart takes the [browser client](#browser-client-opt-in).
 - **A bot built against Sentinel.** The browser check runs on signals sent by the browser: someone who reads your bundle can forge clean ones. The counter per device (off by default) follows a naive bot across IPs and accounts, not one that changes its fingerprint.
-- **AI agents in a real browser.** The ones built on Playwright or Puppeteer are caught like any automated browser. An agent that drives a real browser through an extension looks like a human: it is not detected yet.
+- **AI agents in a real browser.** The ones built on Playwright or Puppeteer are caught like any automated browser. An agent that drives a real browser through an extension looks like a human. Only Claude in Chrome is recognized, by the element its extension adds to the page (checked on version 1.0.117, an update can break it). It is reported as `aiAgent` and never blocks, as it may act for a real user. The others are not detected yet.
 
 Without the browser client, Sentinel is rate limiting you could build yourself with [`@adonisjs/limiter`](https://docs.adonisjs.com/guides/security/rate-limiting). It saves you the details: parallel bursts cannot slip through, IPv6 is counted per `/64`, and an account is not locked from another IP (with the default counters).
 
@@ -546,7 +546,7 @@ Without the browser client, Sentinel is rate limiting you could build yourself w
 Ideas for the next versions, in no fixed order and without dates. Tell us [what you need](https://github.com/MaximeMRF/adonisjs-sentinel/issues):
 
 - **Leaked passwords (opt-in):** spot the logins and signups that use a password known from a data breach.
-- **AI agents in a real browser:** recognize them by the way they click and type.
+- **AI agents in a real browser:** recognize more of them, by the way they click and type.
 - **Trusted devices:** let the owner of an account log in from a known browser while the account is under attack.
 
 ## Security

@@ -27,6 +27,7 @@
  */
 
 import type { FingerprintSignals } from '../src/fpscanner/types.js'
+import { agents } from './agents.js'
 import { collectLiveSignals, collectSignals } from './fpscanner/collect.js'
 import { HEADER_NAME, encryptPayload, type SentinelPayload } from './token.js'
 import { formSubmitHandler } from './forms.js'
@@ -152,13 +153,15 @@ export function createSentinel(options: SentinelClientOptions): SentinelClient {
 
   async function payload(): Promise<SentinelPayload> {
     const signals = await getSignals()
-    // A driver can attach after the page load: automation signals are collected again
+    // A driver or an agent can attach after the page load: automation signals
+    // and agents are collected again
     const live = await collectLiveSignals()
 
     return {
       time: Date.now(),
       nonce: createNonce(),
       signals: { ...signals, automation: live.automation },
+      agents: agents(),
     }
   }
 

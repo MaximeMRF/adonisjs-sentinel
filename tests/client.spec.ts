@@ -1,6 +1,7 @@
 import { test } from '@japa/runner'
 import { createSentinel } from '../client/index.js'
 import { inertiaRequestHandler } from '../client/inertia.js'
+import { agents } from '../client/agents.js'
 import { encryptPayload } from '../client/token.js'
 import { SUMMARIZER_TIMEOUT_MS, ai } from '../client/fpscanner/signals/ai.js'
 import { parseFingerprint } from '../src/fingerprint.js'
@@ -11,6 +12,7 @@ test.group('Browser client', () => {
     const payload = {
       time: Date.now(),
       nonce: '0123456789abcdef0123456789abcdef',
+      agents: ['claude'],
       signals: browserSignals((s) => (s.locale.languages.languages = ['fr-FR', 'é_🙂'])),
     }
     // Unknown fields are dropped
@@ -26,7 +28,7 @@ test.group('Browser client', () => {
     const parse = async (edit: Parameters<typeof browserSignals>[0]) =>
       parseFingerprint(
         await encryptPayload(
-          { time: Date.now(), nonce: 'a'.repeat(32), signals: browserSignals(edit) },
+          { time: Date.now(), nonce: 'a'.repeat(32), agents: [], signals: browserSignals(edit) },
           KEY
         ),
         KEY
@@ -42,7 +44,7 @@ test.group('Browser client', () => {
 
   test('compresses the signals to fit in a header', async ({ assert }) => {
     const token = await encryptPayload(
-      { time: Date.now(), nonce: 'a'.repeat(32), signals: browserSignals() },
+      { time: Date.now(), nonce: 'a'.repeat(32), agents: [], signals: browserSignals() },
       KEY
     )
     // nginx rejects header lines above 8 KB by default
@@ -59,7 +61,7 @@ test.group('Browser client', () => {
     const payload = {
       time: Date.now(),
       nonce: 'b'.repeat(32),
-
+      agents: [],
       signals: browserSignals(),
     }
     const token = await encryptPayload(payload, KEY)
@@ -70,7 +72,7 @@ test.group('Browser client', () => {
 
   test('refuses an empty key', async ({ assert }) => {
     await assert.rejects(
-      () => encryptPayload({ time: 0, nonce: 'x', signals: browserSignals() }, ''),
+      () => encryptPayload({ time: 0, nonce: 'x', agents: [], signals: browserSignals() }, ''),
       /must not be empty/
     )
   })
@@ -202,5 +204,70 @@ test.group('Browser client | Inertia', (group) => {
     // A GET goes through without building a token (no browser needed)
     const get = { method: 'get', url: '/' }
     assert.strictEqual(await handlers[0](get), get)
+  })
+})
+
+test.group('Browser client | AI agents', (group) => {
+  const INITIAL = {
+    display: 'contents',
+    color: 'rgb(0, 0, 0)',
+    fontStyle: 'normal',
+    fontWeight: '400',
+  }
+
+  /** Element as Claude in Chrome 1.0.117 adds it (captured on 2026-12-16). */
+  const host = (edit: Record<string, unknown> = {}) => ({
+    tagName: 'DIV',
+    attributes: [],
+    childNodes: [],
+    shadowRoot: null,
+    style: INITIAL,
+    ...edit,
+  })
+
+  const page = (body: unknown[], html: unknown[] = []) => {
+    ;(globalThis as any).document = {
+      body: { children: body },
+      documentElement: { children: html },
+    }
+  }
+
+  group.each.setup(() => {
+    const names = ['document', 'getComputedStyle'] as const
+    const original = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
+    ;(globalThis as any).getComputedStyle = (element: any) => element.style
+    return () => {
+      for (const [i, name] of names.entries()) {
+        delete (globalThis as any)[name]
+        if (original[i]) Object.defineProperty(globalThis, name, original[i])
+      }
+    }
+  })
+
+  test('finds Claude in Chrome, in the body or the html element', ({ assert }) => {
+    page([host({ tagName: 'FORM', childNodes: [{}] }), host()])
+    assert.deepEqual(agents(), ['claude'])
+
+    page([], [host()])
+    assert.deepEqual(agents(), ['claude'])
+  })
+
+  test('ignores the elements of a regular page', ({ assert }) => {
+    page([
+      host({ tagName: 'SECTION' }),
+      host({ attributes: [{ name: 'id' }] }),
+      host({ childNodes: [{}] }),
+      host({ shadowRoot: {} }),
+      host({ style: { ...INITIAL, display: 'block' } }),
+      host({ style: { ...INITIAL, color: 'rgb(18, 52, 86)' } }),
+      host({ style: { ...INITIAL, fontStyle: 'italic' } }),
+      host({ style: { ...INITIAL, fontWeight: '700' } }),
+    ])
+    assert.deepEqual(agents(), [])
+  })
+
+  test('never throws', ({ assert }) => {
+    ;(globalThis as any).document = undefined
+    assert.deepEqual(agents(), [])
   })
 })

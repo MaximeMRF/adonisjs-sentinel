@@ -119,7 +119,7 @@ export function fingerprintToken(payload: TokenInput = {}, key = KEY) {
     {
       time: Date.now(),
       nonce: randomBytes(16).toString('hex'),
-
+      agents: [],
       ...payload,
       signals: browserSignals(payload.signals),
     },

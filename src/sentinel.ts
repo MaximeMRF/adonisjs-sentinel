@@ -427,6 +427,7 @@ export class Sentinel {
           ...(failure?.reason && verdict === 'invalid' ? { reason: failure.reason } : {}),
           rules,
           fsid: fingerprint?.fsid,
+          ...(fingerprint?.agents.length ? { agents: fingerprint.agents } : {}),
           ...(fingerprint?.evidence ? { evidence: fingerprint.evidence } : {}),
           page,
           ...this.logContext(ctx),
@@ -721,7 +722,12 @@ export class Sentinel {
         ctx,
         'fingerprint',
         new E_BOT_DETECTED('Automated browser detected', 'E_BOT_DETECTED'),
-        { fsid, detections: blocking, ...(evidence ? { evidence } : {}) }
+        {
+          fsid,
+          detections: blocking,
+          ...(payload.agents.length ? { agents: payload.agents } : {}),
+          ...(evidence ? { evidence } : {}),
+        }
       )
     } else if (evidence && Object.keys(evidence).length > 0 && !this.state(ctx).observeOnly) {
       this.logFlagged(ctx, fsid, evidence)

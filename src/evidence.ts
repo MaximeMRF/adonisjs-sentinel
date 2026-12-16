@@ -100,6 +100,7 @@ const EXTRACTORS: Record<keyof SentinelDetections, Extractor> = {
   incompleteSignals: (p) => ({
     unreadableShare: Math.round(unreadableShare(p.signals) * 100) / 100,
   }),
+  aiAgent: (p) => ({ agents: p.agents }),
 }
 
 function clipDeep(value: Record<string, unknown>): Record<string, unknown> {

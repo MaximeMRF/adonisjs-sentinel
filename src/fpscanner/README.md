@@ -8,6 +8,7 @@ Browser signals and detection rules of [FPScanner](https://github.com/antoinevas
 | ------------------------------------ | ------------------------------------------------ | ----------------------------------------------------------- |
 | `client/fpscanner/signals/`          | Signal collectors (browser)                      | FPScanner `src/signals/`, without `nonce`, `time` and `url` |
 | `client/fpscanner/collect.ts`        | Collection of every signal                       | Rewrite of `collectFingerprint`                             |
+| `client/agents.ts`                   | AI agent markers                                 | Sentinel                                                    |
 | `src/fpscanner/detections/`          | The 21 detection rules (pure, run by the server) | FPScanner `src/detections/`                                 |
 | `src/fpscanner/rules.ts`             | Rule list and severities                         | Rewrite of `getDetectionRules`                              |
 | `src/fpscanner/fingerprint_id.ts`    | `fsid` (FS1 format), computed by the server      | `generateFingerprintScannerId`, unchanged                   |

@@ -19,6 +19,8 @@ export interface SentinelPayload {
   nonce: string
   /** Raw signals of FPScanner. The server runs the detection rules on them. */
   signals: FingerprintSignals
+  /** AI agents found in the page. */
+  agents: string[]
 }
 
 export const HEADER_NAME = 'x-fp-token'

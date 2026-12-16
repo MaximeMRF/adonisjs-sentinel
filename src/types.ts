@@ -256,6 +256,8 @@ export interface FingerprintPayload {
   nonce: string
   /** Signals of FPScanner, validated. */
   signals: FingerprintSignals
+  /** AI agents found in the page (Sentinel signal). Empty with a 0.1 client. */
+  agents: string[]
 }
 
 /**
@@ -267,6 +269,8 @@ export type SentinelDetections = FastBotDetectionDetails & {
   userAgentMismatch: DetectionRuleResult
   /** Half of the signals or more could not be read. */
   incompleteSignals: DetectionRuleResult
+  /** An AI agent drives the page. It may act for a real user: never blocks. */
+  aiAgent: DetectionRuleResult
 }
 
 /**
