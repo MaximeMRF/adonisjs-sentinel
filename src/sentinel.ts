@@ -83,10 +83,10 @@ export interface Counter {
 const MAX_LOGGED_USER_AGENT = 256
 
 /**
- * At most one "store unavailable" warning per minute: under attack, an
- * outage would otherwise write one line per request.
+ * At most one warning of a kind per minute: under attack, an outage would
+ * otherwise write one line per request.
  */
-const STORE_WARNING_INTERVAL_MS = 60_000
+const WARNING_INTERVAL_MS = 60_000
 
 /**
  * Shared state and checks of the Sentinel middleware. Registered as a
@@ -99,6 +99,7 @@ export class Sentinel {
   /** Memory store used while the configured one fails, created on first need. */
   #fallbackManager?: LimiterManager<any>
   #lastStoreWarning = 0
+  #lastWeightWarning = 0
   /** Tokens sent in a form field, see `takeFormToken`. */
   #formTokens = new WeakMap<HttpContext, string>()
 
@@ -226,16 +227,17 @@ export class Sentinel {
 
   /**
    * Points the request costs on the login and signup counters: the highest
-   * weight of the rules that matched in `count` mode, 1 otherwise. Always 1
+   * weight of the rules that matched in `count` mode and of the
+   * `weights.custom` hook, 1 otherwise. Always 1
    * when the counter itself is in `count` mode: it blocks nobody, so a weight
    * would only inflate the "would have blocked" lines.
    */
-  weight(ctx: HttpContext, rule: 'login' | 'signup'): number {
+  async weight(ctx: HttpContext, rule: 'login' | 'signup'): Promise<number> {
     if (this.modeFor(rule) === 'count') {
       return 1
     }
     const weights = this.config.weights
-    let weight = 1
+    let weight = await this.#customWeight(ctx)
     for (const match of this.state(ctx).matches) {
       if (match.mode !== 'count') {
         continue
@@ -251,8 +253,40 @@ export class Sentinel {
   }
 
   /**
-   * Points taken from a counter: the weight, capped at its limit so a
-   * suspicious client keeps one attempt.
+   * Weight given by the app. A bug in the hook must not lock users out nor
+   * answer a 500: the attempt then costs what the other weights say.
+   */
+  async #customWeight(ctx: HttpContext): Promise<number> {
+    const { custom } = this.config.weights
+    if (!custom) {
+      return 1
+    }
+    let problem: Record<string, unknown>
+    try {
+      const weight = await custom(ctx)
+      if (Number.isSafeInteger(weight) && weight >= 1) {
+        return weight
+      }
+      // A hook returning an email by mistake must not write it in the logs
+      problem = { returned: typeof weight === 'number' ? String(weight) : typeof weight }
+    } catch (error) {
+      problem = { err: error }
+    }
+
+    const now = Date.now()
+    if (now - this.#lastWeightWarning >= WARNING_INTERVAL_MS) {
+      this.#lastWeightWarning = now
+      this.logger.warn(
+        { sentinel: { event: 'custom_weight_ignored' }, ...problem },
+        '[Sentinel] weights.custom failed or did not return an integer of 1 or more, its weight is ignored'
+      )
+    }
+    return 1
+  }
+
+  /**
+   * Points taken from a counter: the weight, capped at its limit so the first
+   * attempt on a fresh counter always goes through.
    */
   amount(counter: Counter, weight: number): number {
     return Math.min(weight, counter.options.requests)
@@ -289,7 +323,7 @@ export class Sentinel {
 
   warnStoreFailure(error: unknown) {
     const now = Date.now()
-    if (now - this.#lastStoreWarning < STORE_WARNING_INTERVAL_MS) {
+    if (now - this.#lastStoreWarning < WARNING_INTERVAL_MS) {
       return
     }
     this.#lastStoreWarning = now

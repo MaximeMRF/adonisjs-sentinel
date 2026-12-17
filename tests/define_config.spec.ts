@@ -46,6 +46,12 @@ test.group('defineConfig', () => {
     )
   })
 
+  test('weights.custom is a function', ({ assert }) => {
+    const custom = () => 2
+    assert.equal(defineConfig({ weights: { custom } }).weights.custom, custom)
+    assert.throws(() => defineConfig({ weights: { custom: 2 as any } }), /weights\.custom/)
+  })
+
   test('durations are parsed at boot, not on the first request', ({ assert }) => {
     const config = defineConfig({
       login: { windowDuration: '1h', blockDuration: 90 },

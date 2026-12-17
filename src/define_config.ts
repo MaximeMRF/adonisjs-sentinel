@@ -55,7 +55,7 @@ const DEFAULTS: SentinelConfig = {
     enabled: false,
     passwordField: 'password',
     blockFrom: 1,
-    timeoutMs: 500,
+    timeoutMs: 1500,
     baseUrl: 'https://api.pwnedpasswords.com',
   },
   logging: {
@@ -87,7 +87,11 @@ export function defineConfig(config: SentinelConfigInput = {}): SentinelConfig {
     weights: { ...DEFAULTS.weights, ...config.weights },
   }
 
-  for (const [name, weight] of Object.entries(resolved.weights)) {
+  const { custom, ...weights } = resolved.weights
+  if (custom !== undefined && typeof custom !== 'function') {
+    throw new Error('[Sentinel] weights.custom must be a function')
+  }
+  for (const [name, weight] of Object.entries(weights)) {
     if (!Number.isInteger(weight) || weight < 1) {
       throw new Error(`[Sentinel] weights.${name} must be an integer of 1 or more`)
     }

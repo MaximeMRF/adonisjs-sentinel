@@ -192,7 +192,7 @@ export interface SentinelConfig {
      * was seen 3 times or less: a low count is not a good password. @default 1
      */
     blockFrom: number
-    /** Without an answer in time, the password is let through. At most 60000. @default 500 */
+    /** Without an answer in time, the password is let through. At most 60000. @default 1500 */
     timeoutMs: number
     /**
      * Your own mirror of the API, answering `/range/<5 characters>` the same
@@ -242,7 +242,7 @@ export interface SentinelConfig {
    * in `count` mode matched the request. A normal attempt costs 1, so a
    * suspicious client runs out of attempts sooner instead of only being
    * logged. The highest matching weight applies, capped at the limit of
-   * the counter: the client always keeps one attempt. Weights only apply
+   * the counter. Weights only apply
    * while the login or signup counters are in `block` mode.
    */
   weights: {
@@ -252,6 +252,15 @@ export interface SentinelConfig {
     automatedBrowser: number
     /** Disposable email on signup, when not rejected. @default 3 */
     disposableEmail: number
+    /**
+     * Your own signals (unusual country...): the points this attempt costs,
+     * an integer of 1 or more. Keep it small, the counter per IP is shared.
+     * Runs before the counters, so also for attempts they refuse, and has no
+     * timeout: keep it fast. `ctx.sentinel.fingerprint` is undefined without
+     * a valid browser token. An error or another value is logged and
+     * ignored. Not called while the counters are in `count` mode.
+     */
+    custom?: (ctx: HttpContext) => number | Promise<number>
   }
 }
 

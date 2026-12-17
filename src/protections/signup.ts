@@ -76,7 +76,7 @@ export async function protectSignup(sentinel: Sentinel, ctx: HttpContext, next: 
    * was let through costs more, unless the counters only observe.
    */
   const weight = Math.max(
-    sentinel.weight(ctx, 'signup'),
+    await sentinel.weight(ctx, 'signup'),
     mode === 'block' && domain && !config.blockDisposableEmails
       ? sentinel.config.weights.disposableEmail
       : 1

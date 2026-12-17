@@ -83,7 +83,7 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
    * an atomic increment-and-check: parallel bursts cannot slip through.
    * Suspicious requests (rules matched in count mode) cost more points.
    */
-  const weight = sentinel.weight(ctx, 'login')
+  const weight = await sentinel.weight(ctx, 'login')
   const reserved: LoginCounterEntry[] = []
   try {
     for (const counter of counters) {

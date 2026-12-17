@@ -99,6 +99,8 @@ const sentinelConfig = defineConfig({
     failedBrowserCheck: 1,
     automatedBrowser: 5,
     disposableEmail: 3,
+    // Your own signals, see the README before using it:
+    // custom: (ctx) => (ctx.request.header('cf-ipcountry') === 'FR' ? 1 : 2),
   },
 })
 

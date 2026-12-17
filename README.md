@@ -147,7 +147,7 @@ if (await sentinel.leakedPasswords.isLeaked(password)) {
 `isLeaked()` only answers: it blocks and logs nothing, whatever the mode, and always says `false` while the option is off. `count()` gives the number of appearances, or `null` without an answer.
 
 - **What leaves your server:** the first 5 characters of the SHA-1 of the password, shared by about 2,000 leaked passwords. The comparison runs in your app. The hash is never stored nor logged.
-- **When the API is down or slow** (`timeoutMs`, 500 ms), the password is let through, with a `warn` line at most once a minute. A signup waits for the answer, 500 ms at worst.
+- **When the API is down or slow** (`timeoutMs`, 1.5 s), the password is let through, with a `warn` line at most once a minute. A signup waits for the answer. Be careful when lowering the timeout: an app with few signups opens a new connection each time, which can take several hundred milliseconds, and leaked passwords would slip through. If you see the `warn` line often, raise it.
 - **Signups over a limit** are not checked: a flood does not turn into calls to the API.
 - **`blockFrom`** is the number of appearances from which a password is refused. Keep it at 1 if you can: half of the list was seen 3 times or less, and some of these are easy to guess.
 
@@ -221,7 +221,7 @@ export default defineConfig({
     enabled: false, // calls an external API
     passwordField: 'password',
     blockFrom: 1, // appearances in breaches
-    timeoutMs: 500, // then let through
+    timeoutMs: 1500, // then let through
     baseUrl: 'https://api.pwnedpasswords.com', // or your mirror
     check: undefined, // (sha1, signal) => count, replaces the API
   },
@@ -235,6 +235,7 @@ export default defineConfig({
     failedBrowserCheck: 1,
     automatedBrowser: 5,
     disposableEmail: 3,
+    custom: undefined, // (ctx) => points, your own signals
   },
 })
 ```
@@ -327,6 +328,7 @@ When the login or signup counters are in `block` and a rule such as the browser 
 | `failedBrowserCheck` | 1       | Browser token missing, invalid, expired or replayed           |
 | `automatedBrowser`   | 5       | Automated browser detected                                    |
 | `disposableEmail`    | 3       | Disposable email let through (`blockDisposableEmails: false`) |
+| `custom`             | Unset   | Your own function                                             |
 
 ```ts
 fingerprint: { enabled: true, encryptionKey: env.get('SENTINEL_FINGERPRINT_KEY'), mode: 'count' },
@@ -337,7 +339,24 @@ weights: { automatedBrowser: 10 },
 
 When the counters are in `count` too, for instance with a global `mode: 'count'`, every attempt costs 1: nothing is blocked, so a weight would only inflate the `would have blocked` lines.
 
-The highest matching weight applies, capped at the limit of each counter, so a client always keeps one attempt. A successful login gives back exactly what it took. Weights rely on the weighted consumption of `@adonisjs/limiter` ([adonisjs/limiter#16](https://github.com/adonisjs/limiter/pull/16)).
+`weights.custom` adds your own signals, for instance the country given by your CDN:
+
+```ts
+weights: {
+  // A mostly French app behind Cloudflare: an attempt from elsewhere costs 2
+  custom: (ctx) => (ctx.request.header('cf-ipcountry') === 'FR' ? 1 : 2),
+},
+```
+
+It returns the points the attempt costs, an integer of 1 or more, and may be async. If it throws or returns anything else, its weight is ignored and a `warn` line is logged, at most once a minute. Like the other weights, it only applies (and is only called) while the login or signup counters are in `block`.
+
+- **Keep weights small.** With the default of 5 attempts per account and IP, a cost of 2 leaves 2 attempts and 5 leaves one. The counter per IP is shared by everyone behind it: at 50, a single failure blocks the whole IP.
+- **Keep it fast.** It runs on every attempt, even those that end in a `429`, and Sentinel sets no timeout: cache your lookups.
+- **Do not reveal which accounts exist.** The client sees how many attempts it gets. If you look the account up (new device...), return the same weight for an unknown account as for a suspicious known one.
+- **`ctx.sentinel.fingerprint` can be missing**, when the browser check is off or the token is absent or invalid. Read it with `?.`, or the hook throws for the most suspicious clients and its weight is ignored.
+- **Only trust what a client cannot forge**, like for `skip`: `cf-ipcountry` is sent by anyone who can reach your server without going through Cloudflare.
+
+The highest matching weight applies, capped at the limit of each counter: the first attempt on a fresh counter always goes through, but people sharing an IP also share its counter. A successful login gives back exactly what it took. Weights rely on the weighted consumption of `@adonisjs/limiter` ([adonisjs/limiter#16](https://github.com/adonisjs/limiter/pull/16)).
 
 ## Risk signals in your code
 

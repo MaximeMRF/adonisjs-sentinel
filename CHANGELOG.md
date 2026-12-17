@@ -9,6 +9,8 @@ minor version may contain breaking changes.
   `E_LEAKED_PASSWORD`, and `sentinel.leakedPasswords.isLeaked()` for the login and
   password change. Uses Pwned Passwords (only 5 characters of the SHA-1 are sent),
   your own mirror (`baseUrl`) or your own source (`check`).
+- `weights.custom`: the app gives its own weight to a login or signup attempt (unusual
+  country...). `Sentinel#weight()` is now async.
 - `passwordConfirmation` and `leakedPasswords.passwordField` are never flashed to the
   session when Sentinel refuses a form.
 - Claude in Chrome recognized in the browser check: `aiAgent` rule (`medium`, never
