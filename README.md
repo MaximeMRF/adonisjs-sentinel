@@ -129,6 +129,8 @@ leakedPasswords: {
 },
 ```
 
+> **This calls an external service.** Once enabled, each signup within your limits waits for the API before your controller runs: often 100 to 400 ms, 1.5 s at most (`timeoutMs`). Without an answer, the password is accepted and only your logs tell. Logins do not wait, unless you call `isLeaked()` yourself.
+
 In `block`, a signup with a leaked password gets a `422` ("This password appeared in a data breach. Please choose another one") and counts as a failed signup. In `count`, it goes through and is logged.
 
 On login and password change, ask in your controller. **On login, only once the password is verified**: told after a failed login, it would help an attacker.
