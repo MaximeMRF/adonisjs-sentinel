@@ -53,6 +53,15 @@ const sentinelConfig = defineConfig({
   },
 
   /**
+   * Refuses the passwords found in data breaches on signup (Pwned Passwords).
+   * Off by default, it calls an external API: only 5 characters of the SHA-1
+   * are sent. No answer in time: the password is let through.
+   */
+  leakedPasswords: {
+    enabled: false,
+  },
+
+  /**
    * Bot detection with the browser client (@maximemrf/adonisjs-sentinel/client).
    * Once enabled and in 'block', every request without its token is rejected.
    */

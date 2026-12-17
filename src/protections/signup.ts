@@ -1,6 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
-import { E_DISPOSABLE_EMAIL } from '../errors.js'
+import { E_DISPOSABLE_EMAIL, E_LEAKED_PASSWORD } from '../errors.js'
 import type { Counter, Sentinel, SignupCounter } from '../sentinel.js'
 
 interface SignupCounterEntry extends Counter {
@@ -10,8 +10,8 @@ interface SignupCounterEntry extends Counter {
 
 /**
  * Fake account protection of the signup route: disposable emails,
- * successful signups per IP and per device, and failed signups per IP
- * (email enumeration).
+ * successful signups per IP and per device, failed signups per IP (email
+ * enumeration) and, when enabled, leaked passwords.
  */
 export async function protectSignup(sentinel: Sentinel, ctx: HttpContext, next: NextFn) {
   const config = sentinel.config.signup
@@ -81,8 +81,36 @@ export async function protectSignup(sentinel: Sentinel, ctx: HttpContext, next: 
       ? sentinel.config.weights.disposableEmail
       : 1
   )
+  const giveBack = async (counts: SignupCounterEntry['counts']) => {
+    for (const counter of counters) {
+      if (counter.counts === counts) {
+        await sentinel.afterResponse(() =>
+          sentinel.limiter(counter.options).decrement(counter.key, sentinel.amount(counter, weight))
+        )
+      }
+    }
+  }
+
+  let withinLimits = true
   for (const counter of counters) {
-    await sentinel.consume(ctx, 'signup', counter, sentinel.amount(counter, weight))
+    const allowed = await sentinel.consume(ctx, 'signup', counter, sentinel.amount(counter, weight))
+    withinLimits &&= allowed
+  }
+
+  // After the counters, so a flood does not turn into calls to the API, in
+  // count mode either
+  if (withinLimits) {
+    const { passwordField } = sentinel.config.leakedPasswords
+    if (await sentinel.leakedPasswords.isLeaked(ctx.request.input(passwordField))) {
+      try {
+        // No count in the details, they are logged: a high one tells the password
+        sentinel.enforce(ctx, 'leakedPasswords', new E_LEAKED_PASSWORD())
+      } catch (error) {
+        // Refused: a failed signup
+        await giveBack('success')
+        throw error
+      }
+    }
   }
 
   await next()
@@ -94,11 +122,5 @@ export async function protectSignup(sentinel: Sentinel, ctx: HttpContext, next: 
     counters,
     account: ctx.request.input(config.emailField),
   })
-  for (const counter of counters) {
-    if (counter.counts !== (success ? 'success' : 'failure')) {
-      await sentinel.afterResponse(() =>
-        sentinel.limiter(counter.options).decrement(counter.key, sentinel.amount(counter, weight))
-      )
-    }
-  }
+  await giveBack(success ? 'failure' : 'success')
 }

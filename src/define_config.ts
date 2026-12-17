@@ -51,6 +51,13 @@ const DEFAULTS: SentinelConfig = {
     windowDuration: '1 min',
     blockDuration: '10 mins',
   },
+  leakedPasswords: {
+    enabled: false,
+    passwordField: 'password',
+    blockFrom: 1,
+    timeoutMs: 500,
+    baseUrl: 'https://api.pwnedpasswords.com',
+  },
   logging: {
     enabled: true,
     account: 'hash',
@@ -75,6 +82,7 @@ export function defineConfig(config: SentinelConfigInput = {}): SentinelConfig {
     signup: { ...DEFAULTS.signup, ...config.signup },
     fingerprint: { ...DEFAULTS.fingerprint, ...config.fingerprint },
     beacon: { ...DEFAULTS.beacon, ...config.beacon },
+    leakedPasswords: { ...DEFAULTS.leakedPasswords, ...config.leakedPasswords },
     logging: { ...DEFAULTS.logging, ...config.logging },
     weights: { ...DEFAULTS.weights, ...config.weights },
   }
@@ -84,6 +92,8 @@ export function defineConfig(config: SentinelConfigInput = {}): SentinelConfig {
       throw new Error(`[Sentinel] weights.${name} must be an integer of 1 or more`)
     }
   }
+
+  assertLeakedPasswords(resolved.leakedPasswords)
 
   // @adonisjs/limiter parses durations on the first request that uses them:
   // a typo would answer a 500 on that route only, after a clean boot
@@ -109,6 +119,40 @@ export function defineConfig(config: SentinelConfigInput = {}): SentinelConfig {
   }
 
   return resolved
+}
+
+/**
+ * A mistake here would otherwise turn the check off with a warning at best,
+ * since passwords are let through without an answer.
+ */
+function assertLeakedPasswords(config: SentinelConfig['leakedPasswords']) {
+  const { blockFrom, timeoutMs, passwordField, check, baseUrl } = config
+  if (!Number.isInteger(blockFrom) || blockFrom < 1) {
+    throw new Error('[Sentinel] leakedPasswords.blockFrom must be an integer of 1 or more')
+  }
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) {
+    throw new Error('[Sentinel] leakedPasswords.timeoutMs must be an integer from 1 to 60000')
+  }
+  if (typeof passwordField !== 'string' || passwordField.length === 0) {
+    throw new Error('[Sentinel] leakedPasswords.passwordField must be the name of a field')
+  }
+  if (check !== undefined && typeof check !== 'function') {
+    throw new Error('[Sentinel] leakedPasswords.check must be a function')
+  }
+
+  // `fetch` refuses credentials, and the path is added at the end
+  const url = URL.canParse(baseUrl) ? new URL(baseUrl) : undefined
+  if (
+    !url ||
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    /[?#]/.test(baseUrl)
+  ) {
+    throw new Error(
+      '[Sentinel] leakedPasswords.baseUrl must be an http(s) URL without credentials nor query string, like https://api.pwnedpasswords.com'
+    )
+  }
 }
 
 /**

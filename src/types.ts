@@ -19,7 +19,7 @@ export type SentinelRoute = 'login' | 'signup' | 'beacon'
 /**
  * Config sections that can reject a request.
  */
-export type SentinelRule = 'login' | 'signup' | 'fingerprint' | 'beacon'
+export type SentinelRule = 'login' | 'signup' | 'fingerprint' | 'beacon' | 'leakedPasswords'
 
 /**
  * Resolved configuration, see `defineConfig` for the defaults.
@@ -168,6 +168,43 @@ export interface SentinelConfig {
     windowDuration: string | number
     /** @default '10 mins' */
     blockDuration: string | number
+  }
+  /**
+   * Passwords found in known data breaches (Pwned Passwords). Checked on
+   * signup, and wherever you call `sentinel.leakedPasswords.isLeaked()`.
+   */
+  leakedPasswords: {
+    /** Overrides the global mode. `block` refuses the signup with a 422. */
+    mode?: SentinelMode
+    /**
+     * Off by default: it is the only network call of Sentinel. The first 5
+     * characters of the SHA-1 of the password are sent, never the password
+     * nor its hash. @default false
+     */
+    enabled: boolean
+    /**
+     * Request field holding the password on signup. Never flashed to the
+     * session by the errors of Sentinel. @default 'password'
+     */
+    passwordField: string
+    /**
+     * Leaked from this number of appearances in breaches. Half of the list
+     * was seen 3 times or less: a low count is not a good password. @default 1
+     */
+    blockFrom: number
+    /** Without an answer in time, the password is let through. At most 60000. @default 500 */
+    timeoutMs: number
+    /**
+     * Your own mirror of the API, answering `/range/<5 characters>` the same
+     * way. @default 'https://api.pwnedpasswords.com'
+     */
+    baseUrl: string
+    /**
+     * Replaces the API with your own source. Gets the full SHA-1 (uppercase
+     * hex) and returns how many times it was seen, 0 when unknown. The hash is
+     * unsalted: do not log it, do not send it to a third party.
+     */
+    check?: (sha1: string, signal: AbortSignal) => number | Promise<number>
   }
   /**
    * Structured logs of every match (JSON with the pino logger of AdonisJS,

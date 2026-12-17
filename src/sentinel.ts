@@ -7,10 +7,11 @@ import type { Limiter } from '@adonisjs/limiter'
 import { LimiterManager, stores } from '@adonisjs/limiter'
 import type { LimiterConsumptionOptions } from '@adonisjs/limiter/types'
 import { errors as limiterErrors } from '@adonisjs/limiter'
-import { E_BOT_DETECTED, E_TOO_MANY_ATTEMPTS } from './errors.js'
+import { E_BOT_DETECTED, E_TOO_MANY_ATTEMPTS, SentinelException } from './errors.js'
 import { collectEvidence } from './evidence.js'
 import { detectBot, parseFingerprint } from './fingerprint.js'
 import { DisposableEmails } from './services/disposable_emails.js'
+import { LeakedPasswords } from './services/leaked_passwords.js'
 import { FallbackLimiter, type SentinelLimiter } from './fallback_limiter.js'
 import type {
   SentinelConfig,
@@ -93,6 +94,7 @@ const STORE_WARNING_INTERVAL_MS = 60_000
  */
 export class Sentinel {
   readonly disposableEmails: DisposableEmails
+  readonly leakedPasswords: LeakedPasswords
 
   /** Memory store used while the configured one fails, created on first need. */
   #fallbackManager?: LimiterManager<any>
@@ -108,6 +110,7 @@ export class Sentinel {
     protected logKey?: string
   ) {
     this.disposableEmails = new DisposableEmails()
+    this.leakedPasswords = new LeakedPasswords(config.leakedPasswords, logger)
   }
 
   /**
@@ -493,6 +496,9 @@ export class Sentinel {
     }
 
     if (mode === 'block') {
+      if (error instanceof SentinelException) {
+        error.hidePasswordField(this.config.leakedPasswords.passwordField)
+      }
       throw error
     }
   }

@@ -9,7 +9,7 @@ import type { HttpContext } from '@adonisjs/core/http'
  * browser check matched stays on the server (`error.message`, the logs and
  * `ctx.sentinel.matches`), so an attacker cannot learn what to change.
  */
-abstract class SentinelException extends Exception {
+export abstract class SentinelException extends Exception {
   /**
    * Translation key, used when @adonisjs/i18n is installed.
    */
@@ -35,6 +35,20 @@ abstract class SentinelException extends Exception {
   }
 
   /**
+   * Fields never flashed to the session.
+   */
+  #hiddenFields = ['_csrf', '_method', 'password', 'password_confirmation', 'passwordConfirmation']
+
+  /**
+   * Keeps the password field of the config out of the session too. The
+   * session only excludes top-level keys: `user` for `user.password`.
+   */
+  hidePasswordField(field: string) {
+    const [key] = field.split('.')
+    this.#hiddenFields.push(key, `${key}_confirmation`, `${key}Confirmation`)
+  }
+
+  /**
    * Extra fields of the JSON error.
    */
   protected meta(): Record<string, unknown> {
@@ -49,7 +63,7 @@ abstract class SentinelException extends Exception {
       case null: {
         const session = (ctx as any).session
         if (session) {
-          session.flashExcept(['_csrf', '_method', 'password', 'password_confirmation'])
+          session.flashExcept(error.#hiddenFields)
           session.flash('error', message)
           session.flashErrors({ [this.publicCode()!]: message })
           ctx.response.redirect('back', true)
@@ -115,6 +129,21 @@ export class DisposableEmailException extends SentinelException {
 }
 
 /**
+ * Signup with a password found in a data breach. Told to the client: it is
+ * the password they are choosing, they can only fix it if they know.
+ */
+export class LeakedPasswordException extends SentinelException {
+  static status = 422
+  static code = 'E_LEAKED_PASSWORD'
+  identifier = 'errors.E_LEAKED_PASSWORD'
+  publicMessage = 'This password appeared in a data breach. Please choose another one'
+
+  constructor(message = 'Password found in a data breach') {
+    super(message)
+  }
+}
+
+/**
  * Missing, invalid, expired or replayed browser token, or automated browser.
  */
 export class BotDetectedException extends SentinelException {
@@ -144,10 +173,12 @@ export class BotDetectedException extends SentinelException {
 
 export const E_TOO_MANY_ATTEMPTS = TooManyAttemptsException
 export const E_DISPOSABLE_EMAIL = DisposableEmailException
+export const E_LEAKED_PASSWORD = LeakedPasswordException
 export const E_BOT_DETECTED = BotDetectedException
 
 export const errors = {
   E_TOO_MANY_ATTEMPTS,
   E_DISPOSABLE_EMAIL,
+  E_LEAKED_PASSWORD,
   E_BOT_DETECTED,
 }

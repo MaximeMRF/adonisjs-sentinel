@@ -7,13 +7,14 @@ router.post('/login', [SessionController, 'store']).use(middleware.sentinel('log
 router.post('/signup', [NewAccountController, 'store']).use(middleware.sentinel('signup'))
 ```
 
-Your controllers do not change, and there is no API key, no captcha and no data sent to a third party.
+Your controllers do not change, and there is no API key, no captcha and, by default, no data sent to a third party. The only network call is the opt-in check of [leaked passwords](#leaked-passwords-opt-in).
 
 | What hits your app                                       | What Sentinel does                                                                          |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | A script tries passwords on a login                      | Refused after 5 failures, before the password is hashed: your CPU stays free for your users |
 | A bot drives a browser (Puppeteer, Playwright, Selenium) | Detected on the server by the [browser check](#browser-client-opt-in) (opt-in)              |
 | Signups with throwaway emails                            | Rejected, thanks to a bundled list of ~10,000 domains                                       |
+| Signups with a password known from data breaches         | Refused, with [Pwned Passwords](#leaked-passwords-opt-in) (opt-in)                          |
 | One machine creates accounts in bulk                     | Signups limited per IP                                                                      |
 | A bot looks for registered emails                        | Failed signups limited per IP                                                               |
 
@@ -117,6 +118,59 @@ email: vine.string().email().notDisposable()
 
 Subdomains of listed domains are caught (`x.mailinator.com`). Add domains of your own with `sentinel.disposableEmails.add('example.com')` (`import sentinel from '@maximemrf/adonisjs-sentinel/services/main'`).
 
+### Leaked passwords (opt-in)
+
+Attackers try the passwords of past data breaches first. Sentinel can refuse them on signup, with [Pwned Passwords](https://haveibeenpwned.com/Passwords) (free, no API key):
+
+```ts
+// config/sentinel.ts
+leakedPasswords: {
+  enabled: true,
+},
+```
+
+In `block`, a signup with a leaked password gets a `422` ("This password appeared in a data breach. Please choose another one") and counts as a failed signup. In `count`, it goes through and is logged.
+
+On login and password change, ask in your controller. **On login, only once the password is verified**: told after a failed login, it would help an attacker.
+
+```ts
+import sentinel from '@maximemrf/adonisjs-sentinel/services/main'
+
+const user = await User.verifyCredentials(email, password)
+await auth.use('web').login(user)
+
+if (await sentinel.leakedPasswords.isLeaked(password)) {
+  // let them in, then ask for a new password or a second factor
+}
+```
+
+`isLeaked()` only answers: it blocks and logs nothing, whatever the mode, and always says `false` while the option is off. `count()` gives the number of appearances, or `null` without an answer.
+
+- **What leaves your server:** the first 5 characters of the SHA-1 of the password, shared by about 2,000 leaked passwords. The comparison runs in your app. The hash is never stored nor logged.
+- **When the API is down or slow** (`timeoutMs`, 500 ms), the password is let through, with a `warn` line at most once a minute. A signup waits for the answer, 500 ms at worst.
+- **Signups over a limit** are not checked: a flood does not turn into calls to the API.
+- **`blockFrom`** is the number of appearances from which a password is refused. Keep it at 1 if you can: half of the list was seen 3 times or less, and some of these are easy to guess.
+
+To keep everything on your network, point `baseUrl` to a mirror that answers `/range/<5 characters>` the same way, or give your own `check`. With [easypwned](https://github.com/easybill/easypwned), which only says yes or no, and wrongly says yes for about 1% of the passwords (it uses a bloom filter):
+
+```ts
+leakedPasswords: {
+  enabled: true,
+  // Gets the full SHA-1, unsalted: never log it nor send it to a third party
+  check: async (sha1, signal) => {
+    const response = await fetch('http://127.0.0.1:3342/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hash: sha1 }),
+      signal,
+    })
+    if (!response.ok) throw new Error('easypwned failed')
+    const { secure } = (await response.json()) as { secure: boolean }
+    return secure ? 0 : 1 // how many times it was seen
+  },
+},
+```
+
 ## Configuration
 
 Every option is optional. The defaults:
@@ -162,6 +216,14 @@ export default defineConfig({
     maxPerIp: 30, // per minute, see Bigger apps
     windowDuration: '1 min',
     blockDuration: '10 mins',
+  },
+  leakedPasswords: {
+    enabled: false, // calls an external API
+    passwordField: 'password',
+    blockFrom: 1, // appearances in breaches
+    timeoutMs: 500, // then let through
+    baseUrl: 'https://api.pwnedpasswords.com', // or your mirror
+    check: undefined, // (sha1, signal) => count, replaces the API
   },
   logging: {
     enabled: true,
@@ -296,11 +358,12 @@ Errors answer like the ones of `@adonisjs/auth`: JSON for API requests, a flashe
 
 The client only gets a generic message. Which counter was reached (IP, account, device), why the browser check failed and which detection rules matched stay on the server, in the [logs](#logging) and in `ctx.sentinel.matches`: an attacker cannot learn what to rotate or fix.
 
-| Error (server side)   | Sent to the client                                                 | Status | When                                                                      |
-| --------------------- | ------------------------------------------------------------------ | ------ | ------------------------------------------------------------------------- |
-| `E_TOO_MANY_ATTEMPTS` | `E_TOO_MANY_ATTEMPTS`, "Too many attempts. Please try again later" | 429    | Login, signup or browser token limit reached, with a `Retry-After` header |
-| `E_DISPOSABLE_EMAIL`  | `E_DISPOSABLE_EMAIL`, "This email address cannot be used"          | 422    | Signup with a disposable email                                            |
-| `E_BOT_DETECTED`      | `E_REQUEST_BLOCKED`, "Request blocked"                             | 403    | Missing, invalid, expired or replayed browser token, or automated browser |
+| Error (server side)   | Sent to the client                                                                        | Status | When                                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------- |
+| `E_TOO_MANY_ATTEMPTS` | `E_TOO_MANY_ATTEMPTS`, "Too many attempts. Please try again later"                        | 429    | Login, signup or browser token limit reached, with a `Retry-After` header |
+| `E_DISPOSABLE_EMAIL`  | `E_DISPOSABLE_EMAIL`, "This email address cannot be used"                                 | 422    | Signup with a disposable email                                            |
+| `E_LEAKED_PASSWORD`   | `E_LEAKED_PASSWORD`, "This password appeared in a data breach. Please choose another one" | 422    | Signup with a leaked password (opt-in)                                    |
+| `E_BOT_DETECTED`      | `E_REQUEST_BLOCKED`, "Request blocked"                                                    | 403    | Missing, invalid, expired or replayed browser token, or automated browser |
 
 ```json
 {
@@ -314,7 +377,7 @@ The client only gets a generic message. Which counter was reached (IP, account, 
 }
 ```
 
-In your code, the errors keep their detail: `error.message` (`Too many login attempts for this account`), `error.reason` for `E_BOT_DETECTED` (`E_FP_TOKEN_MISSING`...). The client messages can be translated with `@adonisjs/i18n` (`errors.E_TOO_MANY_ATTEMPTS`, `errors.E_DISPOSABLE_EMAIL`, `errors.E_REQUEST_BLOCKED`).
+In your code, the errors keep their detail: `error.message` (`Too many login attempts for this account`), `error.reason` for `E_BOT_DETECTED` (`E_FP_TOKEN_MISSING`...). The client messages can be translated with `@adonisjs/i18n` (`errors.E_TOO_MANY_ATTEMPTS`, `errors.E_DISPOSABLE_EMAIL`, `errors.E_LEAKED_PASSWORD`, `errors.E_REQUEST_BLOCKED`).
 
 ## Logging
 
