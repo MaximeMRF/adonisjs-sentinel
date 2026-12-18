@@ -4,8 +4,9 @@ import { inertiaRequestHandler } from '../client/inertia.js'
 import { agents } from '../client/agents.js'
 import { encryptPayload } from '../client/token.js'
 import { SUMMARIZER_TIMEOUT_MS, ai } from '../client/fpscanner/signals/ai.js'
-import { parseFingerprint } from '../src/fingerprint.js'
-import { KEY, browserSignals } from './helpers.js'
+import { multimediaDevices } from '../client/fpscanner/signals/multimediaDevices.js'
+import { detectBot, parseFingerprint } from '../src/fingerprint.js'
+import { KEY, USER_AGENT, browserSignals } from './helpers.js'
 
 test.group('Browser client', () => {
   test('tokens of the client are read by the server', async ({ assert }) => {
@@ -104,6 +105,75 @@ test.group('Browser client | Summarizer', (group) => {
       summarizerLanguageAvailability: 'ERROR',
     })
     assert.isBelow(Date.now() - start, SUMMARIZER_TIMEOUT_MS + 500)
+  })
+})
+
+test.group('Browser client | Multimedia devices', (group) => {
+  group.each.setup(() => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!
+    return () => {
+      Object.defineProperty(globalThis, 'navigator', original)
+    }
+  })
+
+  const stubNavigator = (value: unknown) =>
+    Object.defineProperty(globalThis, 'navigator', { value, configurable: true })
+
+  const parse = async (devices: unknown) =>
+    parseFingerprint(
+      await encryptPayload(
+        {
+          time: Date.now(),
+          nonce: 'm'.repeat(32),
+          agents: [],
+          signals: browserSignals((s) => ((s.device as any).multimediaDevices = devices)),
+        },
+        KEY
+      ),
+      KEY
+    )
+
+  test('counts the devices by kind', async ({ assert }) => {
+    stubNavigator({
+      mediaDevices: {
+        enumerateDevices: async () => [
+          { kind: 'audiooutput' },
+          { kind: 'audioinput' },
+          { kind: 'audioinput' },
+          { kind: 'videoinput' },
+        ],
+      },
+    })
+
+    assert.deepEqual(await multimediaDevices(), { speakers: 1, microphones: 2, webcams: 1 })
+  })
+
+  test('keeps the same keys without navigator.mediaDevices', async ({ assert }) => {
+    // Outside a secure context (plain HTTP on a LAN IP), or media APIs turned off
+    stubNavigator({})
+
+    assert.deepEqual(await multimediaDevices(), {
+      speakers: 'NA',
+      microphones: 'NA',
+      webcams: 'NA',
+    })
+  })
+
+  test('a browser without navigator.mediaDevices is not refused', async ({ assert }) => {
+    stubNavigator({})
+    const payload = await parse(await multimediaDevices())
+
+    // Was E_FP_TOKEN_INVALID: real people were blocked in 'block' mode
+    assert.isNotNull(payload)
+    const detected = Object.entries(detectBot(payload!, USER_AGENT).detections)
+      .filter(([, result]) => result.detected)
+      .map(([rule]) => rule)
+    assert.deepEqual(detected, [])
+  })
+
+  test('refuses the keys of enumerateDevices()', async ({ assert }) => {
+    // The shape the client sent before the fix: the server only knows its own keys
+    assert.isNull(await parse({ audiooutput: 'NA', audioinput: 'NA', videoinput: 'NA' }))
   })
 })
 

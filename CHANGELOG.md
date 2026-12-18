@@ -14,6 +14,14 @@ minor version may contain breaking changes.
 - Claude in Chrome recognized in the browser check: `aiAgent` rule (`medium`, never
   blocks) and `ctx.sentinel.fingerprint.agents`. Tokens of 0.1 clients still accepted.
 
+### Fixed
+
+- A browser without `navigator.mediaDevices` is no longer refused by the browser
+  check (`E_FP_TOKEN_INVALID`). The client sent its device counts under other
+  names, and the server rejected the whole token: in `'block'` mode, these real
+  people could not log in or sign up. It happens outside a secure context (plain
+  HTTP on an IP, not `localhost`) or when the media APIs are turned off.
+
 ### Security
 
 - A refused HTML form no longer flashes `passwordConfirmation` to the session

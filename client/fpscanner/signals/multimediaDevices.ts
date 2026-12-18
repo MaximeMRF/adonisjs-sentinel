@@ -1,4 +1,4 @@
-import { NA, setObjectValues } from '../../../src/fpscanner/utils.js'
+import { NA } from '../../../src/fpscanner/utils.js'
 
 export async function multimediaDevices() {
   return new Promise(async function (resolve) {
@@ -21,13 +21,11 @@ export async function multimediaDevices() {
           microphones: deviceToCount.audioinput,
           webcams: deviceToCount.videoinput,
         })
-      } else {
-        setObjectValues(deviceToCount, NA)
-        return resolve(deviceToCount)
       }
-    } else {
-      setObjectValues(deviceToCount, NA)
-      return resolve(deviceToCount)
     }
+
+    // Same keys as above: the server rejects a token with unknown ones. No
+    // navigator.mediaDevices outside a secure context (plain HTTP on a LAN IP)
+    return resolve({ speakers: NA, microphones: NA, webcams: NA })
   })
 }
