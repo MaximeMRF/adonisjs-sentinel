@@ -80,6 +80,8 @@ export function fakeSession(ctx: HttpContext, flashed: Record<string, unknown> =
     flashed,
     responseFlashMessages: { has: (key: string) => key in flashed },
     flashExcept: () => {},
+    // Called by `redirect('back')` once @adonisjs/session is loaded
+    pull: () => undefined,
     flash: (key: string, value: unknown) => {
       flashed[key] = value
     },
