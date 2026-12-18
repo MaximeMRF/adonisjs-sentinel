@@ -11,10 +11,17 @@ minor version may contain breaking changes.
   your own mirror (`baseUrl`) or your own source (`check`).
 - `weights.custom`: the app gives its own weight to a login or signup attempt (unusual
   country...). `Sentinel#weight()` is now async.
-- `passwordConfirmation` and `leakedPasswords.passwordField` are never flashed to the
-  session when Sentinel refuses a form.
 - Claude in Chrome recognized in the browser check: `aiAgent` rule (`medium`, never
   blocks) and `ctx.sentinel.fingerprint.agents`. Tokens of 0.1 clients still accepted.
+
+### Security
+
+- A refused HTML form no longer flashes `passwordConfirmation` to the session
+  ([GHSA-h54q-g25f-9hg7](https://github.com/MaximeMRF/adonisjs-sentinel/security/advisories/GHSA-h54q-g25f-9hg7),
+  low, reported by [@Kevinjohn](https://github.com/Kevinjohn)). Only
+  `password_confirmation` was excluded: after a refused signup, the confirmation
+  stayed in the session until the next request. The custom password field of
+  `leakedPasswords.passwordField` and its confirmations are excluded too.
 
 ## 0.1.0-beta.1 (2026-12-16)
 
