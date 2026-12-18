@@ -40,7 +40,9 @@ async function fail(sentinel: Sentinel, times: number, options: Parameters<typeo
 
 function setup(config: SentinelConfigInput = {}) {
   return createSentinel({
-    login: { maxAttemptsPerIp: 10, maxAttemptsPerAccountAndIp: 5 },
+    // The accounts counter has its own group: off here, so the IP counter
+    // can be reached with many accounts
+    login: { maxAttemptsPerIp: 10, maxAttemptsPerAccountAndIp: 5, maxAccountsPerIp: false },
     ...config,
   })
 }
@@ -364,5 +366,138 @@ test.group('Login | IP identity', () => {
     assert.equal(sentinel.ipIdentity('2001:DB8::1'), '2001:db8:0:0::/64')
     assert.equal(sentinel.ipIdentity('fe80::1%eth0'), 'fe80:0:0:0::/64')
     assert.equal(sentinel.ipIdentity('64:ff9b::203.0.113.7'), '64:ff9b:0:0::/64')
+  })
+})
+
+test.group('Login | Accounts per IP', () => {
+  const tooMany = (error: unknown) =>
+    error instanceof E_TOO_MANY_ATTEMPTS ? error.message : 'let through'
+
+  function setupAccounts(config: SentinelConfigInput['login'] = {}, mode?: 'block' | 'count') {
+    return createSentinel({
+      ...(mode ? { mode } : {}),
+      login: {
+        maxAttemptsPerIp: 100,
+        maxAttemptsPerAccountAndIp: 100,
+        maxAccountsPerIp: 3,
+        ...config,
+      },
+    })
+  }
+
+  test('blocks an IP after failed logins on 3 different accounts, before the controller', async ({
+    assert,
+  }) => {
+    const sentinel = setupAccounts()
+    for (let i = 0; i < 3; i++) {
+      await login(sentinel, { email: `user${i}@example.com` }).run()
+    }
+
+    let controllerRan = false
+    const ctx = createContext({ body: { email: 'user3@example.com', password: 'x' } })
+    const error = await run(protect(sentinel, 'login'), ctx, () => {
+      controllerRan = true
+    }).catch((e) => e)
+
+    assert.equal(tooMany(error), 'Too many accounts tried from this IP address')
+    assert.isFalse(controllerRan)
+    assert.deepInclude(ctx.sentinel!.matches[0].details!, { limit: 'accountsPerIp' })
+  })
+
+  test('an account failing again is only counted once', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    // Jane gets her password wrong 10 times: still 1 account
+    await fail(sentinel, 10, { email: 'jane@example.com' })
+    await fail(sentinel, 1, { email: 'john@example.com' })
+
+    const error = await login(sentinel, { email: 'paul@example.com' })
+      .run()
+      .catch((e) => e)
+    assert.equal(tooMany(error), 'let through')
+  })
+
+  test('an account already counted is not refused by this counter', async ({ assert }) => {
+    // Behind an office NAT: a bot used up the counter, Jane retries her own account
+    const sentinel = setupAccounts()
+    for (const email of ['jane@example.com', 'bot1@example.com', 'bot2@example.com']) {
+      await fail(sentinel, 1, { email })
+    }
+    assert.equal(
+      tooMany(
+        await login(sentinel, { email: 'bot3@example.com' })
+          .run()
+          .catch((e) => e)
+      ),
+      'Too many accounts tried from this IP address'
+    )
+
+    const error = await login(sentinel, { email: 'jane@example.com' })
+      .run()
+      .catch((e) => e)
+    assert.equal(tooMany(error), 'let through')
+  })
+
+  test('successful logins do not count', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    for (let i = 0; i < 10; i++) {
+      await login(sentinel, { email: `user${i}@example.com`, status: 302 }).run()
+    }
+    await fail(sentinel, 1, { email: 'a@example.com' })
+    await fail(sentinel, 1, { email: 'b@example.com' })
+
+    const error = await login(sentinel, { email: 'c@example.com' })
+      .run()
+      .catch((e) => e)
+    assert.equal(tooMany(error), 'let through')
+  })
+
+  test('other IPs are not affected', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    for (let i = 0; i < 3; i++) {
+      await fail(sentinel, 1, { email: `user${i}@example.com`, ip: '203.0.113.1' })
+    }
+
+    const error = await login(sentinel, { email: 'user9@example.com', ip: '203.0.113.2' })
+      .run()
+      .catch((e) => e)
+    assert.equal(tooMany(error), 'let through')
+  })
+
+  test('the weight of a suspicious request does not count more accounts', async ({ assert }) => {
+    const sentinel = createSentinel({
+      login: { maxAttemptsPerIp: 100, maxAttemptsPerAccountAndIp: 100, maxAccountsPerIp: 3 },
+      weights: { custom: () => 5 },
+    })
+    await fail(sentinel, 1, { email: 'a@example.com' })
+    await fail(sentinel, 1, { email: 'b@example.com' })
+
+    const error = await login(sentinel, { email: 'c@example.com' })
+      .run()
+      .catch((e) => e)
+    assert.equal(tooMany(error), 'let through')
+  })
+
+  test('count mode logs the match and lets the request through', async ({ assert }) => {
+    const sentinel = setupAccounts({}, 'count')
+    for (let i = 0; i < 3; i++) {
+      await login(sentinel, { email: `user${i}@example.com` }).run()
+    }
+
+    const { ctx, run: next } = login(sentinel, { email: 'user3@example.com' })
+    await next()
+    assert.deepInclude(ctx.sentinel!.matches[0], { rule: 'login', mode: 'count' })
+    assert.deepInclude(ctx.sentinel!.matches[0].details!, { limit: 'accountsPerIp' })
+  })
+
+  test('false turns the counter off', async ({ assert }) => {
+    const sentinel = setupAccounts({ maxAccountsPerIp: false })
+    for (let i = 0; i < 10; i++) {
+      await fail(sentinel, 1, { email: `user${i}@example.com` })
+    }
+
+    const error = await login(sentinel, { email: 'last@example.com' })
+      .run()
+      .catch((e) => e)
+    assert.equal(tooMany(error), 'let through')
   })
 })

@@ -13,7 +13,11 @@ function normalizeAccount(input: unknown): string | undefined {
   return account.length > 0 ? account : undefined
 }
 
-type LoginCounterEntry = Counter & { onSuccess: 'decrement' | 'delete' }
+type LoginCounterEntry = Counter & {
+  onSuccess: 'decrement' | 'delete'
+  /** Counts accounts, not attempts: always 1 point, whatever the weight. */
+  weighted: boolean
+}
 
 /**
  * Brute force and credential stuffing protection of the login route.
@@ -74,6 +78,34 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
         // counter only gets its points back: one login of the owner must not
         // wipe an attack spread over many IPs
         onSuccess: name === 'accountAndIp' ? 'delete' : 'decrement',
+        weighted: true,
+      })
+    }
+  }
+
+  /**
+   * Different accounts failing from this IP. A marker per IP and account
+   * remembers the accounts already counted in the window: retrying the same
+   * account costs nothing more here (the counters above handle it).
+   */
+  const accountsOptions = account ? sentinel.loginLimits('accountsPerIp') : undefined
+  const seen = accountsOptions
+    ? {
+        limiter: sentinel.limiter({ requests: 1, duration: config.windowDuration }),
+        key: sentinel.limiterKey('login', mode, 'account-seen', ip, sentinel.keyPart(account!)),
+        counted: false,
+      }
+    : undefined
+  if (seen && accountsOptions) {
+    seen.counted = (await seen.limiter.remaining(seen.key)) === 0
+    if (!seen.counted) {
+      counters.push({
+        options: accountsOptions,
+        key: sentinel.limiterKey('login', mode, 'accounts-ip', ip),
+        message: 'Too many accounts tried from this IP address',
+        details: { limit: 'accountsPerIp' },
+        onSuccess: 'decrement',
+        weighted: false,
       })
     }
   }
@@ -84,10 +116,12 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
    * Suspicious requests (rules matched in count mode) cost more points.
    */
   const weight = await sentinel.weight(ctx, 'login')
+  const points = (counter: LoginCounterEntry) =>
+    counter.weighted ? sentinel.amount(counter, weight) : 1
   const reserved: LoginCounterEntry[] = []
   try {
     for (const counter of counters) {
-      await sentinel.consume(ctx, 'login', counter, sentinel.amount(counter, weight))
+      await sentinel.consume(ctx, 'login', counter, points(counter))
       reserved.push(counter)
     }
   } catch (error) {
@@ -97,7 +131,7 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
     if (error instanceof E_TOO_MANY_ATTEMPTS) {
       for (const counter of reserved) {
         await sentinel.afterResponse(() =>
-          sentinel.limiter(counter.options).decrement(counter.key, sentinel.amount(counter, weight))
+          sentinel.limiter(counter.options).decrement(counter.key, points(counter))
         )
       }
     }
@@ -121,8 +155,11 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
       await sentinel.afterResponse(() =>
         counter.onSuccess === 'delete'
           ? limiter.delete(counter.key)
-          : limiter.decrement(counter.key, sentinel.amount(counter, weight))
+          : limiter.decrement(counter.key, points(counter))
       )
     }
+  } else if (seen && !seen.counted && counters.some((counter) => !counter.weighted)) {
+    // Failed: this account is counted for the rest of the window
+    await sentinel.afterResponse(() => seen.limiter.increment(seen.key))
   }
 }

@@ -64,7 +64,7 @@ export interface LimiterManagerLike {
   use(store: string, options: LimiterConsumptionOptions): Limiter
 }
 
-export type LoginCounter = 'ip' | 'accountAndIp' | 'account' | 'device'
+export type LoginCounter = 'ip' | 'accountAndIp' | 'account' | 'accountsPerIp' | 'device'
 export type SignupCounter = 'ip' | 'failedIp' | 'device'
 
 /**
@@ -167,6 +167,7 @@ export class Sentinel {
       ip: config.maxAttemptsPerIp,
       accountAndIp: config.maxAttemptsPerAccountAndIp,
       account: config.maxAttemptsPerAccount,
+      accountsPerIp: config.maxAccountsPerIp,
       device: config.maxAttemptsPerDevice,
     }[counter]
     if (requests === false) {

@@ -11,6 +11,10 @@ minor version may contain breaking changes.
   your own mirror (`baseUrl`) or your own source (`check`).
 - `weights.custom`: the app gives its own weight to a login or signup attempt (unusual
   country...). `Sentinel#weight()` is now async.
+- `login.maxAccountsPerIp` (default 5): different accounts with a failed login from
+  one IP, against credential stuffing (a new account at every attempt). An account
+  counts once per window, a successful login takes it off, and an IP over the limit
+  is only refused for new accounts.
 - Claude in Chrome recognized in the browser check: `aiAgent` rule (`medium`, never
   blocks) and `ctx.sentinel.fingerprint.agents`. Tokens of 0.1 clients still accepted.
 

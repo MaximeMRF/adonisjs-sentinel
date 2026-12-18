@@ -68,11 +68,14 @@ Points are reserved on every counter before the controller runs. Successful logi
 | Failed logins per IP                | `maxAttemptsPerIp`           | 50 per 15 min, then blocked 15 min |
 | Failed logins per account, per IP   | `maxAttemptsPerAccountAndIp` | 5 per 15 min, then blocked 15 min  |
 | Failed logins per account, every IP | `maxAttemptsPerAccount`      | Off (`false`)                      |
+| Different accounts failing, per IP  | `maxAccountsPerIp`           | 5 per 15 min, then blocked 15 min  |
 | Failed logins per device            | `maxAttemptsPerDevice`       | Off (`false`), browser client only |
 
 The IP counter covers every account together, so it stays high: behind a mobile CGNAT, an office NAT or a VPN, hundreds of users share one IPv4, and their failures would block a good password (the points are reserved before the controller checks it). It slows down one IP trying many accounts. An attempt refused by another counter checks no password, so it costs the IP nothing: an app retrying an old password for Jane does not end up blocking her whole office. IPv6 is counted per `/64`, one subscriber.
 
 The account counter is scoped to the IP: someone typing wrong passwords for `jane@example.com` from another IP blocks themselves, not Jane. People sharing her IP (same office, same CGNAT) can still block her there, until the block expires.
+
+The accounts counter (`maxAccountsPerIp`) counts accounts, not attempts: a person gets 1 or 2 accounts wrong, a credential stuffing bot tries a new one at every attempt. An account counts once per window however many times it fails, a successful login takes it off, and the weight of a suspicious request does not apply. Once an IP reaches the limit, only new accounts are refused: Jane retrying her own account from the office stays under the other counters. The default (5) suits most apps; raise it for a big app with many users behind one IP (a large office, a school, a mobile CGNAT).
 
 The overall account counter (`maxAttemptsPerAccount`) slows down attacks spread over many IPs, but it is off by default: reaching it blocks the owner too, from every IP, and a login of the owner does not reset it. Anyone with enough IPs could then keep an account locked. Turn it on with a high value (`maxAttemptsPerAccount: 50`) only if you accept that trade-off.
 
@@ -189,6 +192,7 @@ export default defineConfig({
     maxAttemptsPerIp: 50, // false turns a counter off
     maxAttemptsPerAccountAndIp: 5,
     maxAttemptsPerAccount: false, // off: it would let a third party lock the owner out
+    maxAccountsPerIp: 5, // different accounts failing from one IP
     maxAttemptsPerDevice: false, // e.g. 10, with the browser client
     windowDuration: '15 mins',
     blockDuration: '15 mins',

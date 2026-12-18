@@ -60,6 +60,14 @@ export interface SentinelConfig {
      * it on (50 for example). @default false
      */
     maxAttemptsPerAccount: number | false
+    /**
+     * Different accounts with a failed login from one IP address. A person
+     * gets 1 or 2 accounts wrong, a credential stuffing bot tries a new one
+     * at every attempt. Each account counts once per window, however many
+     * times it fails, and a successful login takes its account off. `false`
+     * turns the counter off. Raise it for a big app with many users behind one IP. @default 5
+     */
+    maxAccountsPerIp: number | false
     /** Failed logins per browser fingerprint, when fingerprint is enabled. @default false */
     maxAttemptsPerDevice: number | false
     /** @default '15 mins' */
