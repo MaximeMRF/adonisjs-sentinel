@@ -93,6 +93,7 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
     ? {
         limiter: sentinel.limiter({ requests: 1, duration: config.windowDuration }),
         key: sentinel.limiterKey('login', mode, 'account-seen', ip, sentinel.keyPart(account!)),
+        accountsKey: sentinel.limiterKey('login', mode, 'accounts-ip', ip),
         counted: false,
       }
     : undefined
@@ -101,7 +102,7 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
     if (!seen.counted) {
       counters.push({
         options: accountsOptions,
-        key: sentinel.limiterKey('login', mode, 'accounts-ip', ip),
+        key: seen.accountsKey,
         message: 'Too many accounts tried from this IP address',
         details: { limit: 'accountsPerIp' },
         onSuccess: 'decrement',
@@ -157,6 +158,15 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
           ? limiter.delete(counter.key)
           : limiter.decrement(counter.key, points(counter))
       )
+    }
+    if (seen?.counted && accountsOptions) {
+      // Counted by an earlier failure: the owner proved their identity, the
+      // account stops counting. decrement() never goes below 0, even when the
+      // counter expired before the marker
+      await sentinel.afterResponse(async () => {
+        await seen.limiter.delete(seen.key)
+        await sentinel.limiter(accountsOptions).decrement(seen.accountsKey, 1)
+      })
     }
   } else if (seen && !seen.counted && counters.some((counter) => !counter.weighted)) {
     // Failed: this account is counted for the rest of the window

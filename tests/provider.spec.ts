@@ -165,6 +165,47 @@ test.group('Provider', () => {
     assert.equal(await overall.remaining(accountKey), 50)
   })
 
+  test('sentinel:reset-limits clears the accounts per IP counter and its markers', async ({
+    assert,
+    fs,
+  }) => {
+    const app = await createApp(fs.baseUrl)
+    const sentinel = await app.container.make('sentinel')
+    const accounts = sentinel.limiter(sentinel.loginLimits('accountsPerIp')!)
+    const markers = sentinel.limiter({
+      requests: 1,
+      duration: sentinel.config.login.windowDuration,
+    })
+    const accountsKey = sentinel.limiterKey('login', 'block', 'accounts-ip', '203.0.113.7')
+    const markerKey = sentinel.limiterKey(
+      'login',
+      'block',
+      'account-seen',
+      '203.0.113.7',
+      sentinel.keyPart('jane@example.com')
+    )
+    await accounts.consume(accountsKey)
+    await markers.consume(markerKey)
+
+    const ace = await app.container.make('ace')
+    ace.ui.switchMode('raw')
+    const byIp = await ace.create(SentinelResetLimits, ['--ip', '203.0.113.7'])
+    await byIp.exec()
+    byIp.assertSucceeded()
+    assert.equal(await accounts.remaining(accountsKey), 5)
+    assert.equal(await markers.remaining(markerKey), 0)
+
+    const withAccount = await ace.create(SentinelResetLimits, [
+      '--ip',
+      '203.0.113.7',
+      '--account',
+      'jane@example.com',
+    ])
+    await withAccount.exec()
+    withAccount.assertSucceeded()
+    assert.equal(await markers.remaining(markerKey), 1)
+  })
+
   test('sentinel:reset-limits --account alone fails when accounts are only counted per IP', async ({
     assert,
     fs,

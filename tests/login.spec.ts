@@ -451,6 +451,28 @@ test.group('Login | Accounts per IP', () => {
     assert.equal(tooMany(error), 'let through')
   })
 
+  test('a typo then a successful login takes the account off', async ({ assert }) => {
+    // Office NAT: colleagues mistype their password, then get it right
+    const sentinel = setupAccounts()
+    for (let i = 0; i < 5; i++) {
+      await fail(sentinel, 1, { email: `colleague${i}@example.com` })
+      await login(sentinel, { email: `colleague${i}@example.com`, status: 302 }).run()
+    }
+
+    const next = await login(sentinel, { email: 'newcomer@example.com' })
+      .run()
+      .catch((e) => e)
+    assert.equal(tooMany(next), 'let through')
+
+    // Each success gave back one point, never more: 3 new accounts block again
+    await fail(sentinel, 1, { email: 'bot1@example.com' })
+    await fail(sentinel, 1, { email: 'bot2@example.com' })
+    const blocked = await login(sentinel, { email: 'bot3@example.com' })
+      .run()
+      .catch((e) => e)
+    assert.equal(tooMany(blocked), 'Too many accounts tried from this IP address')
+  })
+
   test('other IPs are not affected', async ({ assert }) => {
     const sentinel = setupAccounts()
     for (let i = 0; i < 3; i++) {

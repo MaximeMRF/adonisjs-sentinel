@@ -5,6 +5,17 @@ minor version may contain breaking changes.
 
 ## Unreleased
 
+### Breaking
+
+- `Sentinel#weight()` is now async (`await sentinel.weight(ctx, rule)`), for
+  `weights.custom`.
+- New members in exported types: `aiAgent` in `SentinelDetections` and
+  `leakedPasswords` in `SentinelRule`. Code that lists every case of these types
+  (a `switch` checked for exhaustiveness, a `Record<SentinelRule, ...>`) must
+  handle them.
+
+### Added
+
 - Leaked passwords (opt-in, `leakedPasswords.enabled`): refused on signup with
   `E_LEAKED_PASSWORD`, and `sentinel.leakedPasswords.isLeaked()` for the login and
   password change. Uses Pwned Passwords (only 5 characters of the SHA-1 are sent),
@@ -14,7 +25,7 @@ minor version may contain breaking changes.
 - `login.maxAccountsPerIp` (default 5): different accounts with a failed login from
   one IP, against credential stuffing (a new account at every attempt). An account
   counts once per window, a successful login takes it off, and an IP over the limit
-  is only refused for new accounts.
+  is only refused for new accounts. `sentinel:reset-limits --ip` clears it.
 - Claude in Chrome recognized in the browser check: `aiAgent` rule (`medium`, never
   blocks) and `ctx.sentinel.fingerprint.agents`. Tokens of 0.1 clients still accepted.
 

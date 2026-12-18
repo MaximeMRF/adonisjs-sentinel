@@ -59,6 +59,10 @@ export default class SentinelResetLimits extends BaseCommand {
     for (const mode of MODES) {
       if (ip) {
         counters.push([sentinel.loginLimits('ip'), sentinel.limiterKey('login', mode, 'ip', ip)])
+        counters.push([
+          sentinel.loginLimits('accountsPerIp'),
+          sentinel.limiterKey('login', mode, 'accounts-ip', ip),
+        ])
         counters.push([sentinel.signupLimits('ip'), sentinel.limiterKey('signup', mode, 'ip', ip)])
         counters.push([sentinel.beaconLimits(), sentinel.limiterKey('beacon', mode, 'ip', ip)])
         counters.push([sentinel.tokenLimits(), sentinel.limiterKey('fingerprint', mode, 'ip', ip)])
@@ -73,6 +77,14 @@ export default class SentinelResetLimits extends BaseCommand {
         counters.push([
           sentinel.loginLimits('accountAndIp'),
           sentinel.limiterKey('login', mode, 'account-ip', sentinel.keyPart(account), ip),
+        ])
+        // Marker of an account already counted in maxAccountsPerIp
+        counters.push([
+          sentinel.loginLimits('accountsPerIp') && {
+            requests: 1,
+            duration: sentinel.config.login.windowDuration,
+          },
+          sentinel.limiterKey('login', mode, 'account-seen', ip, sentinel.keyPart(account)),
         ])
       }
       if (fsid) {
