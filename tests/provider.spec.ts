@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { test } from '@japa/runner'
+import { configProvider } from '@adonisjs/core'
 import { IgnitorFactory } from '@adonisjs/core/factories'
 import { defineConfig as defineHttpConfig } from '@adonisjs/core/http'
 import { defineConfig as defineLimiterConfig, stores } from '@adonisjs/limiter'
@@ -10,7 +11,7 @@ import type { SentinelConfigInput } from '../src/types.js'
 
 async function createApp(
   baseUrl: URL,
-  sentinelConfig?: SentinelConfigInput,
+  sentinelConfig?: SentinelConfigInput | object,
   /** `appKey` of config/app.ts, as in a v6 app */
   appKey?: unknown
 ) {
@@ -29,7 +30,7 @@ async function createApp(
           default: 'memory',
           stores: { memory: stores.memory({}) },
         }),
-        ...(sentinelConfig ? { sentinel: defineConfig(sentinelConfig) } : {}),
+        ...(sentinelConfig ? { sentinel: sentinelConfig } : {}),
         ...(appKey !== undefined
           ? { app: { appUrl: 'http://localhost:3333', http: defineHttpConfig({}), appKey } }
           : {}),
@@ -304,5 +305,97 @@ test.group('Provider', () => {
       sentinel.logAccount('jane@example.com'),
       hmac('dedicated-log-key', 'jane@example.com')
     )
+  })
+
+  test('resolves config/sentinel.ts as a config provider and reload() re-reads it', async ({
+    assert,
+    fs,
+  }) => {
+    let current: SentinelConfigInput = { mode: 'count' }
+    const app = await createApp(
+      fs.baseUrl,
+      configProvider.create(async () => current)
+    )
+    const sentinel = await app.container.make(Sentinel)
+    assert.equal(sentinel.config.mode, 'count')
+
+    current = { mode: 'block' }
+    const next = await sentinel.reload()
+
+    assert.equal(next.mode, 'block')
+    assert.equal(sentinel.config.mode, 'block')
+    // The same instance: the limiter and logger are not rebuilt
+    assert.strictEqual(await app.container.make(Sentinel), sentinel)
+  })
+
+  test('reload keeps the previous config when the new one is invalid', async ({ assert }) => {
+    const sentinel = new Sentinel(
+      defineConfig({ mode: 'count' }),
+      { use: () => ({}) as never },
+      {} as never
+    )
+    assert.equal(sentinel.config.mode, 'count')
+
+    await assert.rejects(
+      () => sentinel.reload({ mode: 'block', login: { windowDuration: 'invalid' } }),
+      /invalid duration/
+    )
+    assert.equal(sentinel.config.mode, 'count')
+  })
+
+  test('reload without a config needs the config source', async ({ assert }) => {
+    const sentinel = new Sentinel(defineConfig({}), { use: () => ({}) as never }, {} as never)
+    await assert.rejects(() => sentinel.reload(), /config\/sentinel\.ts as a config provider/)
+  })
+
+  test('reload re-runs the production check and keeps the previous config', async ({
+    assert,
+    fs,
+    cleanup,
+  }) => {
+    const nodeEnv = process.env.NODE_ENV
+    process.env.NODE_ENV = 'production'
+    cleanup(() => {
+      process.env.NODE_ENV = nodeEnv
+    })
+
+    let current: SentinelConfigInput = { mode: 'count' }
+    const app = await createApp(
+      fs.baseUrl,
+      configProvider.create(async () => current)
+    )
+    const sentinel = await app.container.make(Sentinel)
+
+    current = {
+      mode: 'block',
+      fingerprint: { enabled: true, encryptionKey: DEFAULT_FINGERPRINT_KEY },
+    }
+    await assert.rejects(() => sentinel.reload(), /public sandbox key/)
+    assert.equal(sentinel.config.mode, 'count')
+    // An explicit config goes through the same production check.
+    await assert.rejects(
+      () =>
+        sentinel.reload({
+          mode: 'block',
+          fingerprint: { enabled: true, encryptionKey: DEFAULT_FINGERPRINT_KEY },
+        }),
+      /public sandbox key/
+    )
+    assert.equal(sentinel.config.mode, 'count')
+  })
+
+  test('reload recomputes the log key from logging.hashKey', async ({ assert, fs }) => {
+    let current: SentinelConfigInput = { logging: { hashKey: 'key-a' } }
+    const app = await createApp(
+      fs.baseUrl,
+      configProvider.create(async () => current)
+    )
+    const sentinel = await app.container.make(Sentinel)
+    const before = sentinel.logAccount('jane@example.com')
+
+    current = { logging: { hashKey: 'key-b' } }
+    await sentinel.reload()
+
+    assert.notEqual(sentinel.logAccount('jane@example.com'), before)
   })
 })

@@ -1,12 +1,13 @@
 import { createHash, createHmac } from 'node:crypto'
 import { isIPv4, isIPv6 } from 'node:net'
-import type { Exception } from '@adonisjs/core/exceptions'
+import { RuntimeException, type Exception } from '@adonisjs/core/exceptions'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Logger } from '@adonisjs/core/logger'
 import type { Limiter } from '@adonisjs/limiter'
 import { LimiterManager, stores } from '@adonisjs/limiter'
 import type { LimiterConsumptionOptions } from '@adonisjs/limiter/types'
 import { errors as limiterErrors } from '@adonisjs/limiter'
+import { defineConfig } from './define_config.js'
 import { E_BOT_DETECTED, E_TOO_MANY_ATTEMPTS } from './errors.js'
 import { collectEvidence } from './evidence.js'
 import { detectBot, parseFingerprint } from './fingerprint.js'
@@ -14,6 +15,7 @@ import { DisposableEmails } from './services/disposable_emails.js'
 import { FallbackLimiter, type SentinelLimiter } from './fallback_limiter.js'
 import type {
   SentinelConfig,
+  SentinelConfigInput,
   SentinelDetections,
   SentinelMatch,
   SentinelMode,
@@ -88,6 +90,21 @@ const MAX_LOGGED_USER_AGENT = 256
 const STORE_WARNING_INTERVAL_MS = 60_000
 
 /**
+ * Resolves the config again on `reload()` (the provider passes the
+ * `config/sentinel.ts` source).
+ */
+export type SentinelConfigSource = () => SentinelConfigInput | Promise<SentinelConfigInput>
+
+export interface SentinelOptions {
+  /** Source used by `reload()` when no config is passed. */
+  source?: SentinelConfigSource
+  /** Recomputes the account hash key of the logs after a reload. */
+  logKey?: (config: SentinelConfig) => string | undefined
+  /** Runs before swapping a config in `reload()` (the provider checks production). */
+  validate?: (config: SentinelConfig) => void
+}
+
+/**
  * Shared state and checks of the Sentinel middleware. Registered as a
  * singleton by the provider.
  */
@@ -99,15 +116,52 @@ export class Sentinel {
   #lastStoreWarning = 0
   /** Tokens sent in a form field, see `takeFormToken`. */
   #formTokens = new WeakMap<HttpContext, string>()
+  #configSource?: SentinelConfigSource
+  #logKeyResolver?: (config: SentinelConfig) => string | undefined
+  #configValidator?: (config: SentinelConfig) => void
 
   constructor(
-    readonly config: SentinelConfig,
+    config: SentinelConfig,
     protected limiterManager: LimiterManagerLike,
     protected logger: Logger,
     /** Key of the account hash in the logs (APP_KEY). */
-    protected logKey?: string
+    protected logKey?: string,
+    options: SentinelOptions = {}
   ) {
+    this.config = config
+    this.#configSource = options.source
+    this.#logKeyResolver = options.logKey
+    this.#configValidator = options.validate
     this.disposableEmails = new DisposableEmails()
+  }
+
+  config: SentinelConfig
+
+  /**
+   * Replaces the live config in place: the limiter manager, the logger and
+   * this instance stay the same. The input goes through `defineConfig`, so
+   * an invalid config throws and the previous one is kept.
+   *
+   * Without an argument, asks the provider's source (`config/sentinel.ts`
+   * resolved again, production check included).
+   */
+  async reload(input?: SentinelConfigInput): Promise<SentinelConfig> {
+    let nextInput = input
+    if (nextInput === undefined) {
+      if (!this.#configSource) {
+        throw new RuntimeException(
+          '[Sentinel] reload() without a config needs config/sentinel.ts as a config provider'
+        )
+      }
+      nextInput = await this.#configSource()
+    }
+
+    const next = defineConfig(nextInput)
+    this.#configValidator?.(next)
+    const nextLogKey = this.#logKeyResolver ? this.#logKeyResolver(next) : this.logKey
+    this.config = next
+    this.logKey = nextLogKey
+    return next
   }
 
   /**

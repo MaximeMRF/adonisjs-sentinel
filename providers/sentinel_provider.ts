@@ -1,7 +1,8 @@
+import { configProvider } from '@adonisjs/core'
 import type { ApplicationService } from '@adonisjs/core/types'
 import { assertProductionReady, defineConfig } from '../src/define_config.js'
 import { Sentinel } from '../src/sentinel.js'
-import type { SentinelConfig } from '../src/types.js'
+import type { SentinelConfig, SentinelConfigInput } from '../src/types.js'
 
 declare module '@adonisjs/core/types' {
   interface ContainerBindings {
@@ -35,9 +36,27 @@ export default class SentinelProvider {
     return undefined
   }
 
+  /**
+   * Config of `config/sentinel.ts`: a plain config, or a config provider
+   * (`configProvider.create(async (app) => ...)`) for a config file that
+   * reads from elsewhere (a config server, a database). The production
+   * check runs here, both at boot and on `sentinel.reload()`.
+   */
+  protected async resolveConfig(raw: unknown): Promise<SentinelConfig> {
+    const resolved = ((await configProvider.resolve(this.app, raw as any)) ?? raw) as
+      SentinelConfigInput | undefined
+    const config = defineConfig(resolved ?? {})
+    if (this.app.inProduction) {
+      assertProductionReady(config)
+    }
+    return config
+  }
+
   register() {
     this.app.container.singleton(Sentinel, async (resolver) => {
-      const config = this.app.config.get<SentinelConfig>('sentinel', defineConfig())
+      const raw = this.app.config.get<unknown>('sentinel', defineConfig())
+      const source = () => this.resolveConfig(raw)
+      const config = await source()
       const limiter = await resolver.make('limiter.manager')
       const logger = await resolver.make('logger')
       const logKey = this.logKey(config)
@@ -46,7 +65,15 @@ export default class SentinelProvider {
           '[Sentinel] no key to hash the accounts of the logs (logging.hashKey, app.appKey or APP_KEY): they are hashed with a plain SHA-256, which a list of emails can reverse'
         )
       }
-      return new Sentinel(config, limiter, logger, logKey)
+      return new Sentinel(config, limiter, logger, logKey, {
+        source,
+        logKey: (next) => this.logKey(next),
+        validate: (next) => {
+          if (this.app.inProduction) {
+            assertProductionReady(next)
+          }
+        },
+      })
     })
     this.app.container.alias('sentinel', Sentinel)
   }

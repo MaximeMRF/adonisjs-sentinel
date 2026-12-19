@@ -179,6 +179,33 @@ export default defineConfig({
 
 Durations are read like in `@adonisjs/limiter`: seconds, or an expression such as `'15 mins'`, `'1 hour'` or `'1h'`. They are checked when the app boots: a typo such as `'30 minz'` stops the boot instead of failing the first request on that route.
 
+### Reloading the config without a restart
+
+`config/sentinel.ts` may export a `configProvider` instead of a plain config, so the values can come from a config server, a database or any source resolved at boot:
+
+```ts
+// config/sentinel.ts
+import { configProvider } from '@adonisjs/core'
+import { defineConfig } from '@maximemrf/adonisjs-sentinel'
+import config from '#services/my_config' // your source
+
+export default configProvider.create(async () => {
+  return defineConfig({ mode: config.get('sentinel.mode'), /* ... */ })
+})
+```
+
+Then call `sentinel.reload()` when your source changes (a control plane, a signal...):
+
+```ts
+import sentinel from '@maximemrf/adonisjs-sentinel/services/main'
+
+// For example, with a config server's change event:
+// config.onChange('sentinel.*', () => sentinel.reload())
+await sentinel.reload()
+```
+
+`reload()` re-resolves the `configProvider`, validates it with `defineConfig`, runs the production check and swaps `config` atomically: the same `Sentinel`, limiter manager and logger keep serving, and the previous config stays if the new one is invalid. The log hash key is recomputed too. `reload(nextConfig)` also accepts a config directly; without a `configProvider`, `reload()` throws.
+
 ### Behind a proxy or a load balancer
 
 Every limit is keyed on `request.ip()`. Behind nginx, Cloudflare or a cloud load balancer, configure [`trustProxy`](https://docs.adonisjs.com/guides/basics/request#trusting-proxy-servers) in `config/app.ts`, or every visitor shares the IP of the proxy and gets blocked together.
