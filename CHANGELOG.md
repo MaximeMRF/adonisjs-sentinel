@@ -28,6 +28,10 @@ minor version may contain breaking changes.
   is only refused for new accounts. `sentinel:reset-limits --ip` clears it.
 - Claude in Chrome recognized in the browser check: `aiAgent` rule (`medium`, never
   blocks) and `ctx.sentinel.fingerprint.agents`. Tokens of 0.1 clients still accepted.
+- `sentinel.reload()`: change the config without a restart. `config/sentinel.ts` may
+  export a `configProvider` (config server, database...), read again on each call;
+  an invalid config keeps the previous one. `sentinel.config` is now read only.
+  Thanks [@DavideCarvalho](https://github.com/DavideCarvalho) (#1).
 
 ### Fixed
 

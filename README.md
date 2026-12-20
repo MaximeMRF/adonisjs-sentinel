@@ -275,6 +275,14 @@ await sentinel.reload()
 
 `reload()` re-resolves the `configProvider`, validates it with `defineConfig`, runs the production check and swaps `config` atomically: the same `Sentinel`, limiter manager and logger keep serving, and the previous config stays if the new one is invalid. The log hash key is recomputed too. `reload(nextConfig)` also accepts a config directly; without a `configProvider`, `reload()` throws.
 
+A few things to know:
+
+- **Sentinel does not watch your source.** Your app calls `reload()`: on a change event, a webhook, or a timer (`setInterval(() => sentinel.reload(), 30_000)`).
+- **A config, not a patch.** `reload({ mode: 'block' })` puts every other option back to its default. Pass the whole config, or let `reload()` ask the `configProvider`.
+- **Boot needs the source.** The `configProvider` runs at boot: if your config server is down, the app does not start. Catch the error in the provider and return a fallback config if that is not what you want.
+- **One process, one config.** With several instances (pods, PM2 cluster), each one must call `reload()`, for example on a Redis pub/sub message. Until they all have, they may apply different limits.
+- Calls run one after the other, so the last call wins.
+
 ### Behind a proxy or a load balancer
 
 Every limit is keyed on `request.ip()`. Behind nginx, Cloudflare or a cloud load balancer, configure [`trustProxy`](https://docs.adonisjs.com/guides/basics/request#trusting-proxy-servers) in `config/app.ts`, or every visitor shares the IP of the proxy and gets blocked together.

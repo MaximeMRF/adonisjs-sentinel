@@ -439,4 +439,62 @@ test.group('Provider', () => {
 
     assert.notEqual(sentinel.logAccount('jane@example.com'), before)
   })
+
+  test('reload rebuilds the leaked password checker with the new options', async ({ assert }) => {
+    const sentinel = new Sentinel(defineConfig({}), { use: () => ({}) as never }, {} as never)
+    const before = sentinel.leakedPasswords
+    assert.isNull(await before.count('hunter2'))
+
+    await sentinel.reload({ leakedPasswords: { enabled: true, blockFrom: 3 } })
+
+    assert.notStrictEqual(sentinel.leakedPasswords, before)
+    const options = (sentinel.leakedPasswords as any).config
+    assert.isTrue(options.enabled)
+    assert.equal(options.blockFrom, 3)
+  })
+
+  test('the config can only change through reload', async ({ assert }) => {
+    const sentinel = new Sentinel(
+      defineConfig({ mode: 'count' }),
+      { use: () => ({}) as never },
+      {} as never
+    )
+    assert.throws(() => {
+      ;(sentinel as any).config = defineConfig({ mode: 'block' })
+    }, TypeError)
+    assert.equal(sentinel.config.mode, 'count')
+  })
+
+  test('concurrent reloads apply in call order', async ({ assert }) => {
+    const answers: Array<(input: SentinelConfigInput) => void> = []
+    const sentinel = new Sentinel(
+      defineConfig({ mode: 'count' }),
+      { use: () => ({}) as never },
+      {} as never,
+      undefined,
+      { source: () => new Promise<SentinelConfigInput>((resolve) => answers.push(resolve)) }
+    )
+    const tick = () => new Promise((resolve) => setImmediate(resolve))
+
+    const first = sentinel.reload()
+    const second = sentinel.reload()
+    await tick()
+    // Only the first call has asked the source: the second waits for it
+    assert.lengthOf(answers, 1)
+    answers.shift()!({ mode: 'block' })
+    const applied = await first
+    assert.equal(applied.mode, 'block')
+    await tick()
+    answers.shift()!({ mode: 'count' })
+    await second
+
+    assert.equal(sentinel.config.mode, 'count')
+  })
+
+  test('a failed reload does not stop the next one', async ({ assert }) => {
+    const sentinel = new Sentinel(defineConfig({}), { use: () => ({}) as never }, {} as never)
+    await assert.rejects(() => sentinel.reload({ login: { windowDuration: 'invalid' } }))
+    await sentinel.reload({ mode: 'block' })
+    assert.equal(sentinel.config.mode, 'block')
+  })
 })

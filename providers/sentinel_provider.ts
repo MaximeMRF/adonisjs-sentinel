@@ -79,10 +79,8 @@ export default class SentinelProvider {
   }
 
   async boot() {
+    // The production check runs while resolving the config (resolveConfig)
     const sentinel = await this.app.container.make(Sentinel)
-    if (this.app.inProduction) {
-      assertProductionReady(sentinel.config)
-    }
 
     try {
       const { registerVineRule } = await import('../src/vine.js')

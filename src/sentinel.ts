@@ -111,7 +111,10 @@ export interface SentinelOptions {
  */
 export class Sentinel {
   readonly disposableEmails: DisposableEmails
-  readonly leakedPasswords: LeakedPasswords
+  #config: SentinelConfig
+  #leakedPasswords: LeakedPasswords
+  /** Last `reload()` in flight: reloads run one after the other. */
+  #reloading: Promise<unknown> = Promise.resolve()
 
   /** Memory store used while the configured one fails, created on first need. */
   #fallbackManager?: LimiterManager<any>
@@ -131,15 +134,23 @@ export class Sentinel {
     protected logKey?: string,
     options: SentinelOptions = {}
   ) {
-    this.config = config
+    this.#config = config
     this.#configSource = options.source
     this.#logKeyResolver = options.logKey
     this.#configValidator = options.validate
     this.disposableEmails = new DisposableEmails()
-    this.leakedPasswords = new LeakedPasswords(config.leakedPasswords, logger)
+    this.#leakedPasswords = new LeakedPasswords(config.leakedPasswords, logger)
   }
 
-  config: SentinelConfig
+  /** Live config. Read only: change it with `reload()`, which validates it. */
+  get config(): SentinelConfig {
+    return this.#config
+  }
+
+  /** Leaked password checker, rebuilt by `reload()` with the new options. */
+  get leakedPasswords(): LeakedPasswords {
+    return this.#leakedPasswords
+  }
 
   /**
    * Replaces the live config in place: the limiter manager, the logger and
@@ -147,9 +158,22 @@ export class Sentinel {
    * an invalid config throws and the previous one is kept.
    *
    * Without an argument, asks the provider's source (`config/sentinel.ts`
-   * resolved again, production check included).
+   * resolved again, production check included). With one, the input is a
+   * whole config, not a patch: what it leaves out goes back to the defaults.
+   *
+   * Calls run one after the other, so the last call wins even when an
+   * earlier source answers later.
    */
-  async reload(input?: SentinelConfigInput): Promise<SentinelConfig> {
+  reload(input?: SentinelConfigInput): Promise<SentinelConfig> {
+    const run = this.#reloading.then(
+      () => this.#reload(input),
+      () => this.#reload(input)
+    )
+    this.#reloading = run.catch(() => {})
+    return run
+  }
+
+  async #reload(input?: SentinelConfigInput): Promise<SentinelConfig> {
     let nextInput = input
     if (nextInput === undefined) {
       if (!this.#configSource) {
@@ -163,7 +187,9 @@ export class Sentinel {
     const next = defineConfig(nextInput)
     this.#configValidator?.(next)
     const nextLogKey = this.#logKeyResolver ? this.#logKeyResolver(next) : this.logKey
-    this.config = next
+    const nextLeakedPasswords = new LeakedPasswords(next.leakedPasswords, this.logger)
+    this.#config = next
+    this.#leakedPasswords = nextLeakedPasswords
     this.logKey = nextLogKey
     return next
   }
