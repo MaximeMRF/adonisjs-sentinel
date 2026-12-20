@@ -30,7 +30,8 @@ minor version may contain breaking changes.
   blocks) and `ctx.sentinel.fingerprint.agents`. Tokens of 0.1 clients still accepted.
 - `sentinel.reload()`: change the config without a restart. `config/sentinel.ts` may
   export a `configProvider` (config server, database...), read again on each call;
-  an invalid config keeps the previous one. `sentinel.config` is now read only.
+  an invalid config keeps the previous one. `sentinel.config` was already
+  `readonly` in the types: assigning it now throws at runtime too.
   Thanks [@DavideCarvalho](https://github.com/DavideCarvalho) (#1).
 
 ### Fixed
