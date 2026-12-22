@@ -150,7 +150,7 @@ test.group('Weights | custom', () => {
       weights: { custom: hook, ...config.weights },
     })
     const warnings: any[] = []
-    ;(sentinel as any).logger = { warn: (fields: any) => warnings.push(fields) }
+    ;(sentinel as any).logger = { warn: (...line: any[]) => warnings.push(line) }
     return { sentinel, warnings }
   }
 
@@ -211,6 +211,18 @@ test.group('Weights | custom', () => {
     const { sentinel, warnings } = custom((() => 'jane@example.com') as any)
     await budget(sentinel)
     assert.notInclude(JSON.stringify(warnings), 'jane')
+  })
+
+  test('the error of the hook is not written in the logs', async ({ assert }) => {
+    const { sentinel, warnings } = custom(() => {
+      throw Object.assign(new TypeError('Bearer s3cret'), { token: 's3cret' })
+    })
+    await budget(sentinel)
+    assert.lengthOf(warnings, 1)
+    assert.deepEqual(warnings[0][0], {
+      sentinel: { event: 'custom_weight_ignored', reason: 'TypeError' },
+    })
+    assert.notInclude(warnings[0][1], 's3cret')
   })
 
   test('a successful login gives back what it took', async ({ assert }) => {

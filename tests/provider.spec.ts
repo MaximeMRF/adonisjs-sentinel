@@ -173,7 +173,7 @@ test.group('Provider', () => {
     assert,
     fs,
   }) => {
-    const app = await createApp(fs.baseUrl)
+    const app = await createApp(fs.baseUrl, { login: { maxAccountsPerIp: 5 } })
     const sentinel = await app.container.make('sentinel')
     const accounts = sentinel.limiter(sentinel.loginLimits('accountsPerIp')!)
     const markers = sentinel.limiter({
@@ -516,6 +516,35 @@ test.group('Provider', () => {
 
     assert.lengthOf(warnings, 1)
     assert.equal(warnings[0].sentinel.event, 'reload_failed')
+  })
+
+  test('the log of a failed reload never holds the error of the source', async ({ assert }) => {
+    const lines: unknown[][] = []
+    const logger = { warn: (...line: unknown[]) => lines.push(line) }
+    const failure = Object.assign(new Error('GET https://config.test?token=s3cret failed'), {
+      code: 'ECONNREFUSED',
+      config: { headers: { authorization: 'Bearer s3cret' } },
+    })
+    const sentinel = new Sentinel(
+      defineConfig({}),
+      { use: () => ({}) as never },
+      logger as never,
+      undefined,
+      { source: () => Promise.reject(failure) }
+    )
+    // The caller gets the error whole
+    assert.strictEqual(await sentinel.reload().catch((error) => error), failure)
+    await assert.rejects(() => sentinel.reload({ mode: 'Block' as any }))
+    await new Promise((resolve) => setImmediate(resolve))
+
+    assert.deepEqual(
+      lines.map(([fields]) => fields),
+      [
+        { sentinel: { event: 'reload_failed', reason: 'ECONNREFUSED' } },
+        { sentinel: { event: 'reload_failed', reason: "mode must be 'block' or 'count'" } },
+      ]
+    )
+    assert.notInclude(lines.flat().map(String).join(), 's3cret')
   })
 
   test('a source that never answers does not block the next reloads', async ({ assert }) => {

@@ -7,11 +7,6 @@ minor version may contain breaking changes.
 
 ### Breaking
 
-- `login.maxAccountsPerIp` is on by default (5), also for an existing config that
-  does not set it. If your login counters are in `'block'` mode and many users share
-  one IP (school, company, mobile network), real logins may be refused after the
-  update, even with the right password: 5 failed logins on 5 different accounts are
-  enough. Raise it, or set it to `false`.
 - The config is checked more strictly, at boot and on `reload()`: a `mode` other than
   `'block'` or `'count'`, a limit that is not an integer of 1 or more (or `false`) and
   an unknown `limiterStore` are errors. `'Block'` used to block nothing, silently.
@@ -30,10 +25,11 @@ minor version may contain breaking changes.
   your own mirror (`baseUrl`) or your own source (`check`).
 - `weights.custom`: the app gives its own weight to a login or signup attempt (unusual
   country...). `Sentinel#weight()` is now async.
-- `login.maxAccountsPerIp` (default 5): different accounts with a failed login from
-  one IP, against credential stuffing (a new account at every attempt). An account
-  counts once per window, a successful login takes it off, and an IP over the limit
-  is only refused for new accounts. `sentinel:reset-limits --ip` clears it.
+- `login.maxAccountsPerIp` (experimental, off by default): different accounts with a
+  failed login from one IP, against credential stuffing (a new account at every
+  attempt). In `'block'` mode, logins on new accounts may wait up to 5 seconds for
+  each other. Read its limits in the README before you turn it on.
+  `sentinel:reset-limits --ip` clears it.
 - Claude in Chrome recognized in the browser check: `aiAgent` rule (`medium`, never
   blocks) and `ctx.sentinel.fingerprint.agents`. Tokens of 0.1 clients still accepted.
 - `sentinel.reload()`: change the config without a restart. `config/sentinel.ts` may

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Logger } from '@adonisjs/core/logger'
+import { failureReason } from '../failure_reason.js'
 import type { SentinelConfig } from '../types.js'
 
 /**
@@ -13,20 +14,6 @@ const RANGE_LINE = /^([0-9A-F]{35}):(\d+)$/i
  * one line per signup.
  */
 const WARNING_INTERVAL_MS = 60_000
-
-/**
- * Short name of a failure (`TimeoutError`, `ENOTFOUND`...). The error itself
- * is never logged: the one of an HTTP client can hold the URL it called, so
- * the hash of the password with a custom `check`.
- */
-function failureReason(error: unknown): string {
-  const { code, cause, name } = (error ?? {}) as {
-    code?: unknown
-    cause?: { code?: unknown }
-    name?: unknown
-  }
-  return String([code, cause?.code, name].find((value) => typeof value === 'string') ?? 'Error')
-}
 
 /**
  * Passwords found in known data breaches, from Pwned Passwords (Have I Been

@@ -10,6 +10,7 @@ import { errors as limiterErrors } from '@adonisjs/limiter'
 import { defineConfig } from './define_config.js'
 import { E_BOT_DETECTED, E_TOO_MANY_ATTEMPTS, SentinelException } from './errors.js'
 import { collectEvidence } from './evidence.js'
+import { failureReason } from './failure_reason.js'
 import { detectBot, parseFingerprint } from './fingerprint.js'
 import { DisposableEmails } from './services/disposable_emails.js'
 import { LeakedPasswords } from './services/leaked_passwords.js'
@@ -189,9 +190,13 @@ export class Sentinel {
       () => this.#reload(input)
     )
     this.#reloading = run.catch((error) => {
+      // Our own messages say which option is wrong. Any other error comes from
+      // the source: the caller gets it whole, the logs only its name
+      const own = error instanceof Error && error.message.startsWith('[Sentinel] ')
+      const reason = own ? error.message.slice('[Sentinel] '.length) : failureReason(error)
       this.logger.warn(
-        { sentinel: { event: 'reload_failed' }, err: error },
-        '[Sentinel] reload() failed, the previous config is kept'
+        { sentinel: { event: 'reload_failed', reason } },
+        `[Sentinel] reload() failed (${reason}), the previous config is kept`
       )
     })
     return run
@@ -401,24 +406,24 @@ export class Sentinel {
     if (!custom) {
       return 1
     }
-    let problem: Record<string, unknown>
+    let reason: string
     try {
       const weight = await custom(ctx)
       if (Number.isSafeInteger(weight) && weight >= 1) {
         return weight
       }
       // A hook returning an email by mistake must not write it in the logs
-      problem = { returned: typeof weight === 'number' ? String(weight) : typeof weight }
+      reason = `returned ${typeof weight === 'number' ? weight : typeof weight}`
     } catch (error) {
-      problem = { err: error }
+      reason = failureReason(error)
     }
 
     const now = Date.now()
     if (now - this.#lastWeightWarning >= WARNING_INTERVAL_MS) {
       this.#lastWeightWarning = now
       this.logger.warn(
-        { sentinel: { event: 'custom_weight_ignored' }, ...problem },
-        '[Sentinel] weights.custom failed or did not return an integer of 1 or more, its weight is ignored'
+        { sentinel: { event: 'custom_weight_ignored', reason } },
+        `[Sentinel] weights.custom failed or did not return an integer of 1 or more (${reason}), its weight is ignored`
       )
     }
     return 1

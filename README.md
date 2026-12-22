@@ -61,25 +61,19 @@ That's it. No change in your controllers or views. The argument is type checked:
 
 ### Login
 
-Points are reserved before the controller runs (except for `maxAccountsPerIp`, see below). Successful logins give them back, so only failures count:
+Points are reserved before the controller runs (except for `maxAccountsPerIp`). Successful logins give them back, so only failures count:
 
-| Counter                             | Option                       | Default                            |
-| ----------------------------------- | ---------------------------- | ---------------------------------- |
-| Failed logins per IP                | `maxAttemptsPerIp`           | 50 per 15 min, then blocked 15 min |
-| Failed logins per account, per IP   | `maxAttemptsPerAccountAndIp` | 5 per 15 min, then blocked 15 min  |
-| Failed logins per account, every IP | `maxAttemptsPerAccount`      | Off (`false`)                      |
-| Different accounts failing, per IP  | `maxAccountsPerIp`           | 5 per 15 min, then blocked 15 min  |
-| Failed logins per device            | `maxAttemptsPerDevice`       | Off (`false`), browser client only |
+| Counter                             | Option                       | Default                                                      |
+| ----------------------------------- | ---------------------------- | ------------------------------------------------------------ |
+| Failed logins per IP                | `maxAttemptsPerIp`           | 50 per 15 min, then blocked 15 min                           |
+| Failed logins per account, per IP   | `maxAttemptsPerAccountAndIp` | 5 per 15 min, then blocked 15 min                            |
+| Failed logins per account, every IP | `maxAttemptsPerAccount`      | Off (`false`)                                                |
+| Different accounts failing, per IP  | `maxAccountsPerIp`           | Off (`false`), [experimental](#accounts-per-ip-experimental) |
+| Failed logins per device            | `maxAttemptsPerDevice`       | Off (`false`), browser client only                           |
 
 The IP counter covers every account together, so it stays high: behind a mobile CGNAT, an office NAT or a VPN, hundreds of users share one IPv4, and their failures would block a good password (the points are reserved before the controller checks it). It slows down one IP trying many accounts. An attempt refused by another counter checks no password, so it costs the IP nothing: an app retrying an old password for Jane does not end up blocking her whole office. IPv6 is counted per `/64`, one subscriber.
 
 The account counter is scoped to the IP: someone typing wrong passwords for `jane@example.com` from another IP blocks themselves, not Jane. People sharing her IP (same office, same CGNAT) can still block her there, until the block expires.
-
-The accounts counter (`maxAccountsPerIp`) counts accounts, not attempts: a person gets 1 or 2 accounts wrong, a credential stuffing bot tries a new one at every attempt. An account counts once per window however many times it fails, a successful login takes it off, and the weight of a suspicious request does not apply.
-
-**Once an IP reaches that limit, only the accounts that already failed there can still log in. Everyone else behind the IP is refused, even with the right password**, until the block ends. One person failing on 5 made-up emails is enough to do it to an office, a school or a mobile CGNAT. Raise the limit if many of your users share an IP, or set it to `false`.
-
-Only failures count, so people logging in at the same time never fill this counter. A burst of parallel attempts does not get past it either: in `block`, at most 5 new accounts are checked at once per IP, minus the failures already counted, and the others wait for their turn. An office logging in together is slowed down a little, not refused. After 5 seconds of waiting, the login gets a `429` that can be retried right away and does not block the IP.
 
 The overall account counter (`maxAttemptsPerAccount`) slows down attacks spread over many IPs, but it is off by default: reaching it blocks the owner too, from every IP, and a login of the owner does not reset it. Anyone with enough IPs could then keep an account locked. Turn it on with a high value (`maxAttemptsPerAccount: 50`) only if you accept that trade-off.
 
@@ -110,6 +104,26 @@ declare module '@adonisjs/core/http' {
 ```
 
 Do not test `ctx.auth.use('web').user` instead: with `silent_auth`, it is also set for a visitor who was already logged in. They could then try passwords on other accounts, every failure counted as a success.
+
+#### Accounts per IP (experimental)
+
+`maxAccountsPerIp` limits the different accounts failing from one IP: a person gets 1 or 2 accounts wrong, a credential stuffing bot tries a new one at every attempt. It is off by default, and may change in a later version:
+
+```ts
+login: { maxAccountsPerIp: 5 }, // per 15 min, then blocked 15 min
+```
+
+An account counts once per window however many times it fails, a successful login takes it off, and the weight of a suspicious request does not apply. In `block`, a parallel burst does not get past it: at most 5 new accounts are checked at once per IP, minus the failures already counted, and the others wait for their turn. After 5 seconds of waiting, the login gets a `429` that can be retried right away.
+
+**Once an IP reaches that limit, only the accounts that already failed there can still log in. Everyone else behind the IP is refused, even with the right password**, until the block ends. One person failing on 5 made-up emails is enough to do it to an office, a school or a mobile CGNAT.
+
+Know its other limits before you turn it on in `block`:
+
+- **Many people logging in at once.** A waiting login holds its point of `maxAttemptsPerIp`: when more logins than that limit (50) are in progress behind one IP, the IP is blocked, even if they would all succeed.
+- **Slow logins.** Each one keeps the others waiting. With a password API that does not answer and `isLeaked()` at login, most logins of a busy shared IP are refused.
+- **Errors of your app.** A login ending in a `500` counts as a failed account: 5 of them block the IP.
+- **Load on the store.** A login sends about 3 times more commands to Redis, and more while it waits.
+- **Rare overshoot.** The places expire after 60 seconds: a burst at that very moment can check twice as many accounts.
 
 ### Signup
 
@@ -196,7 +210,7 @@ export default defineConfig({
     maxAttemptsPerIp: 50, // false turns a counter off
     maxAttemptsPerAccountAndIp: 5,
     maxAttemptsPerAccount: false, // off: it would let a third party lock the owner out
-    maxAccountsPerIp: 5, // different accounts failing from one IP
+    maxAccountsPerIp: false, // e.g. 5, experimental: different accounts failing from one IP
     maxAttemptsPerDevice: false, // e.g. 10, with the browser client
     windowDuration: '15 mins',
     blockDuration: '15 mins',
@@ -285,7 +299,7 @@ A few things to know:
 - **A config, not a patch.** `reload({ mode: 'block' })` puts every other option back to its default. Pass the whole config, or let `reload()` ask the `configProvider`.
 - **Boot needs the source.** The `configProvider` runs at boot: if your config server is down, the app does not start. Catch the error in the provider and return a fallback config if that is not what you want.
 - **One process, one config.** With several instances (pods, PM2 cluster), each one must call `reload()`, for example on a Redis pub/sub message. Until they all have, they may apply different limits.
-- **A failure is thrown and logged** (`warn`, event `reload_failed`), and the previous config stays. A source that does not answer within 10 seconds is a failure.
+- **A failure is thrown and logged** (`warn`, event `reload_failed`), and the previous config stays. The log only names an error of your source (`ECONNREFUSED`...), whose message could hold a token: catch what `reload()` throws to get it whole. A source that does not answer within 10 seconds is a failure.
 - Calls run one after the other, so the last call wins.
 
 ### Behind a proxy or a load balancer
@@ -309,7 +323,6 @@ The limits per IP suit a small or medium app. Behind one IPv4 there may be an of
 | ------------------------------ | --------- | --------------------------------------------------------------------- |
 | `fingerprint.maxTokensPerIp`   | 30/min    | Browser tokens on every protected route but the beacon, successes too |
 | `beacon.maxPerIp`              | 30/min    | Beacons, one per page load                                            |
-| `login.maxAccountsPerIp`       | 5/15 min  | Different accounts with a failed login. The first to raise            |
 | `login.maxAttemptsPerIp`       | 50/15 min | Failed logins                                                         |
 | `signup.maxSignupsPerIp`       | 10/hour   | Successful signups                                                    |
 | `signup.maxFailedSignupsPerIp` | 30/hour   | Failed signups                                                        |
@@ -395,7 +408,7 @@ weights: {
 },
 ```
 
-It returns the points the attempt costs, an integer of 1 or more, and may be async. If it throws or returns anything else, its weight is ignored and a `warn` line is logged, at most once a minute. Like the other weights, it only applies (and is only called) while the login or signup counters are in `block`.
+It returns the points the attempt costs, an integer of 1 or more, and may be async. If it throws or returns anything else, its weight is ignored and a `warn` line is logged, at most once a minute, with the name of the error but not its message. Like the other weights, it only applies (and is only called) while the login or signup counters are in `block`.
 
 - **Keep weights small.** With the default of 5 attempts per account and IP, a cost of 2 leaves 2 attempts and 5 leaves one. The counter per IP is shared by everyone behind it: at 50, a single failure blocks the whole IP.
 - **Keep it fast.** It runs on every attempt, even those that end in a `429`, and Sentinel sets no timeout: cache your lookups.

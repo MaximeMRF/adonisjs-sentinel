@@ -35,9 +35,9 @@ const sentinelConfig = defineConfig({
     // Per account from every IP, against attacks spread over many IPs. Off by
     // default: reaching it also locks the owner out (a third party could do it)
     maxAttemptsPerAccount: false,
-    // Different accounts failing from one IP: a person gets 1 or 2 wrong, a
-    // credential stuffing bot a new one at every attempt
-    maxAccountsPerIp: 5,
+    // Different accounts failing from one IP, against credential stuffing.
+    // Experimental: read its limits in the README before setting it (5...)
+    maxAccountsPerIp: false,
     windowDuration: '15 mins',
     blockDuration: '15 mins',
   },

@@ -19,7 +19,8 @@ const DEFAULTS: SentinelConfig = {
     maxAttemptsPerIp: 50,
     maxAttemptsPerAccountAndIp: 5,
     maxAttemptsPerAccount: false,
-    maxAccountsPerIp: 5,
+    // Experimental: see its limits in the README
+    maxAccountsPerIp: false,
     maxAttemptsPerDevice: false,
     windowDuration: '15 mins',
     blockDuration: '15 mins',

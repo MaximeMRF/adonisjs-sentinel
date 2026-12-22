@@ -15,7 +15,7 @@ test.group('defineConfig', () => {
     assert.equal(config.login.accountField, 'email')
     assert.equal(config.login.maxAttemptsPerAccountAndIp, 5)
     assert.isFalse(config.login.maxAttemptsPerAccount)
-    assert.equal(config.login.maxAccountsPerIp, 5)
+    assert.isFalse(config.login.maxAccountsPerIp)
     assert.isTrue(config.login.rateLimit)
     assert.equal(config.signup.blockDuration, '1 hour')
     assert.deepEqual(config.weights, {
