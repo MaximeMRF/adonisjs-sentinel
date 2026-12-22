@@ -22,11 +22,11 @@ export default await Env.create(new URL('../', import.meta.url), {
 })
 `
 
-async function runConfigure(fs: FileSystem, options: { limiter?: boolean } = {}) {
+async function runConfigure(fs: FileSystem, options: { limiter?: boolean; env?: string } = {}) {
   await fs.create('tsconfig.json', JSON.stringify({ compilerOptions: { module: 'NodeNext' } }))
   await fs.create('start/kernel.ts', KERNEL)
   await fs.create('start/env.ts', ENV)
-  await fs.create('.env', '')
+  await fs.create('.env', options.env ?? '')
   if (options.limiter !== false) {
     await fs.create('config/limiter.ts', 'export default {}')
   }
@@ -91,6 +91,11 @@ test.group('Configure hook', () => {
   })
     // Loads the TypeScript codemods: 1 s or more on a CI runner, 2 s is the default
     .timeout(15_000)
+
+  test('keeps the SENTINEL_MODE of an app already configured', async ({ assert, fs }) => {
+    await runConfigure(fs, { env: 'SENTINEL_MODE=block\n' })
+    assert.equal(await fs.contents('.env'), 'SENTINEL_MODE=block\n')
+  }).timeout(15_000)
 
   test('stops when @adonisjs/limiter is not configured', async ({ assert, fs }) => {
     const { command, messages } = await runConfigure(fs, { limiter: false })

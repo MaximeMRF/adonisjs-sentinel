@@ -9,7 +9,7 @@
 |
 */
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import type ConfigureCommand from '@adonisjs/core/commands/configure'
 import { stubsRoot } from './stubs/main.js'
 
@@ -37,7 +37,11 @@ export async function configure(command: ConfigureCommand) {
     { name: 'sentinel', path: `${PACKAGE}/sentinel_middleware` },
   ])
 
-  await codemods.defineEnvVariables({ SENTINEL_MODE: 'count' })
+  // Run again, the command must not switch an app from block to count
+  const envFile = command.app.makePath('.env')
+  if (!existsSync(envFile) || !/^\s*SENTINEL_MODE\s*=/m.test(readFileSync(envFile, 'utf8'))) {
+    await codemods.defineEnvVariables({ SENTINEL_MODE: 'count' })
+  }
   await codemods.defineEnvValidations({
     leadingComment: 'Variables for configuring @maximemrf/adonisjs-sentinel',
     variables: {

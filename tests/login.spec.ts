@@ -437,7 +437,9 @@ test.group('Login | Account sent twice', () => {
     for (let i = 0; i < 3; i++) {
       await run(protect(sentinel, 'login'), createContext({ body: { username: 'jane' } }))
     }
-    assert.deepEqual(warnings, [{ event: 'account_field_missing', field: 'email' }])
+    assert.deepEqual(warnings, [
+      { event: 'field_missing', option: 'login.accountField', field: 'email' },
+    ])
   })
 })
 
@@ -462,6 +464,10 @@ test.group('Login | IP identity', () => {
     assert.equal(sentinel.ipIdentity('[2001:db8::1]'), '2001:db8:0:0::/64')
     assert.equal(sentinel.ipIdentity('[::ffff:203.0.113.7]:5001'), '203.0.113.7')
     assert.equal(sentinel.ipIdentity('2001:db8::1'), '2001:db8:0:0::/64')
+    assert.equal(sentinel.ipIdentity('2001:db8::1:34084'), '2001:db8:0:0::/64')
+    assert.equal(sentinel.ipIdentity('2001:db8:1:2:3:4:5:6:443'), '2001:db8:1:2::/64')
+    assert.equal(sentinel.ipIdentity('::ffff:203.0.113.7:5001'), '203.0.113.7')
+    assert.equal(sentinel.ipIdentity('unknown'), 'unknown')
   })
 
   test('counts IPv6 addresses per /64', async ({ assert }) => {

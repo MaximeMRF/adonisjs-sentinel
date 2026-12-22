@@ -58,7 +58,7 @@ router.post('/signup', [NewAccountController, 'store']).use(middleware.sentinel(
 router.post('/forgot-password', [PasswordsController, 'store']).use(middleware.sentinel())
 ```
 
-That's it. No change in your controllers or views. **Your login field is not `email`?** Set `login.accountField` (`'username'`, `'user.email'`...), or failed logins are only counted per IP. The argument is type checked: `middleware.sentinel('logn')` does not compile.
+That's it. No change in your controllers or views. **Your login field is not `email`?** Set `login.accountField` (`'username'`, `'user.email'`...), or failed logins are only counted per IP. Same for the signup: set `signup.emailField`, or disposable emails are not detected, and `leakedPasswords.passwordField` if you turn that check on. The argument is type checked: `middleware.sentinel('logn')` does not compile.
 
 **Try it:** fail 6 logins with the same email. The 6th one logs `[Sentinel] COUNT login E_TOO_MANY_ATTEMPTS (would have blocked)`. With `SENTINEL_MODE=block` in `.env` and a restart, it is refused instead: a `429` for an API, a redirect back with the error for an HTML form. In the tests of your app, keep `SENTINEL_MODE=count` (`.env.test`), or a suite that logs in often gets blocked.
 
@@ -483,7 +483,7 @@ Every decision is logged with the pino logger of AdonisJS (`ctx.logger`, so with
 | `info`  | `match`   | A rule matched in `count` mode (`would have blocked`)      |
 | `debug` | `attempt` | Every login or signup attempt, with its outcome and weight |
 
-Misconfigurations and outages have their own `warn` events: `store_unavailable`, `account_field_missing`, `custom_weight_ignored`, `leaked_passwords_unavailable`, `reload_failed` and `reload_relaxed`.
+Misconfigurations and outages have their own `warn` events: `store_unavailable`, `field_missing`, `custom_weight_ignored`, `leaked_passwords_unavailable`, `reload_failed` and `reload_relaxed`.
 
 ```json
 {
@@ -603,7 +603,8 @@ import { createSentinel } from '@maximemrf/adonisjs-sentinel/client'
 
 const sentinel = createSentinel({ key: import.meta.env.VITE_SENTINEL_FINGERPRINT_KEY })
 
-await sentinel.fetch('/login', { method: 'POST', body }) // drop-in fetch
+// drop-in fetch. Without this header, a refusal is a redirect that fetch follows
+await sentinel.fetch('/login', { method: 'POST', body, headers: { accept: 'application/json' } })
 
 // or any other HTTP client (axios, ky, Tuyau...)
 await axios.post('/login', data, { headers: await sentinel.headers() })

@@ -49,7 +49,9 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
   // Where the database tells `Jane` from `jane`, they share a counter here:
   // logging in to one must not wipe the failures on the other
   const isExact = values.length === 1 && String(values[0]).trim() === account
-  sentinel.checkAccountField(ctx, account)
+  if (config.rateLimit) {
+    sentinel.checkField(ctx, 'login.accountField', config.accountField)
+  }
   const fsid = sentinel.state(ctx).fingerprint?.fsid
 
   const candidates: {

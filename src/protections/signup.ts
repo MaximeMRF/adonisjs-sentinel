@@ -18,6 +18,9 @@ export async function protectSignup(sentinel: Sentinel, ctx: HttpContext, next: 
   const config = sentinel.config.signup
   const mode = sentinel.modeFor('signup')
 
+  if (config.blockDisposableEmails) {
+    sentinel.checkField(ctx, 'signup.emailField', config.emailField)
+  }
   const emails = fieldValues(ctx, config.emailField)
   const domain = emails.map((email) => sentinel.disposableEmails.domainOf(email)).find(Boolean)
   if (domain && config.blockDisposableEmails) {
@@ -114,7 +117,11 @@ export async function protectSignup(sentinel: Sentinel, ctx: HttpContext, next: 
   // After the counters, so a flood does not turn into calls to the API, in
   // count mode either
   if (withinLimits) {
-    const passwords = fieldValues(ctx, sentinel.config.leakedPasswords.passwordField)
+    const { enabled, passwordField } = sentinel.config.leakedPasswords
+    if (enabled) {
+      sentinel.checkField(ctx, 'leakedPasswords.passwordField', passwordField)
+    }
+    const passwords = fieldValues(ctx, passwordField)
     const leaked = await Promise.all(
       passwords.map((password) => sentinel.leakedPasswords.isLeaked(password))
     )

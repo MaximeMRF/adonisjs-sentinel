@@ -71,8 +71,10 @@ frontend to get the fix of the browser client.
   signups counter, which blocked it longer.
 - The `skip` example of the README and of the generated config skipped every request
   when its env variable was missing.
-- A login without the field of `accountField` is logged once (`account_field_missing`):
-  with a `username` form, nothing was counted per account, without a word.
+- A form that does not use the field of the config (`login.accountField`,
+  `signup.emailField`, `leakedPasswords.passwordField`) is logged once
+  (`field_missing`): the check that reads it did nothing, without a word.
+- `node ace configure` run again no longer puts `SENTINEL_MODE` back to `count`.
 - `beacon()` warns in the browser console when the route refuses it.
 
 ### Security

@@ -52,6 +52,8 @@ const sentinelConfig = defineConfig({
    * Only successful signups count.
    */
   signup: {
+    // Field of your form or API: disposable emails are looked for there
+    emailField: 'email',
     blockDisposableEmails: true,
     // Successful signups per IP. Not 1 or 2: an IPv4 is often shared (CGNAT, NAT)
     maxSignupsPerIp: 10,

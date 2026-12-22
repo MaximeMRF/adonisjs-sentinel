@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto'
-import { isIPv4, isIPv6 } from 'node:net'
+import { isIP, isIPv4, isIPv6 } from 'node:net'
 import { RuntimeException, type Exception } from '@adonisjs/core/exceptions'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { Logger } from '@adonisjs/core/logger'
@@ -37,6 +37,12 @@ function normalizeIp(ip: string): string {
     .toLowerCase()
     .replace(/^\[([^\]]+)\](?::\d+)?$/, '$1')
     .replace(/^((?:\d+\.){3}\d+):\d+$/, '$1')
+  // An IPv6 with a port but no brackets. When it still reads as an address
+  // (`2001:db8::1:443`), the port is outside of the /64 that is counted
+  const portless = trimmed.replace(/:\d+$/, '')
+  if (!isIP(trimmed) && isIPv6(portless)) {
+    return normalizeIp(portless)
+  }
   if (trimmed.startsWith('::ffff:') && isIPv4(trimmed.slice(7))) {
     return trimmed.slice(7)
   }
@@ -122,6 +128,12 @@ export interface SentinelOptions {
   reloadTimeoutMs?: number
 }
 
+const FIELD_CHECKS = {
+  'login.accountField': 'failed logins are not counted per account',
+  'signup.emailField': 'disposable emails are not detected',
+  'leakedPasswords.passwordField': 'leaked passwords are not detected',
+}
+
 const RULES: SentinelRule[] = ['login', 'signup', 'fingerprint', 'beacon', 'leakedPasswords']
 
 /**
@@ -144,8 +156,8 @@ export class Sentinel {
   #fallbackManager?: LimiterManager<any>
   #lastStoreWarning = 0
   #lastWeightWarning = 0
-  /** The account field was seen, or its absence was logged. */
-  #accountFieldChecked = false
+  /** Options whose field was seen, or its absence logged. */
+  #checkedFields = new Set<string>()
   #leakedPasswordsWarning = { at: 0 }
   #reloadTimeoutMs: number
   /** Tokens sent in a form field, see `takeFormToken`. */
@@ -518,27 +530,30 @@ export class Sentinel {
   }
 
   /**
-   * Logs, once per process, a login form that does not use the field of the
-   * config (`username`...): its account counters would never count, without
-   * a word.
+   * Logs, once per process and option, a form that does not use the field of
+   * the config (`username`...): the check that reads it would never run,
+   * without a word.
    */
-  checkAccountField(ctx: HttpContext, account: string | undefined) {
-    const { accountField, rateLimit } = this.config.login
-    if (this.#accountFieldChecked || !rateLimit) {
+  checkField(ctx: HttpContext, option: keyof typeof FIELD_CHECKS, field: string) {
+    if (this.#checkedFields.has(option)) {
       return
     }
-    if (account === undefined) {
-      // A request without any input (a probe) and an empty field tell nothing
-      const input = ctx.request.all()
-      if (Object.keys(input).length === 0 || ctx.request.input(accountField) !== undefined) {
+    const value = ctx.request.input(field)
+    // An empty field tells nothing: the next request may show more
+    if (value === null || value === '') {
+      return
+    }
+    if (value === undefined) {
+      // A request without any input (a probe, an empty body) tells nothing
+      if (Object.keys(ctx.request.all()).length === 0) {
         return
       }
       this.logger.warn(
-        { sentinel: { event: 'account_field_missing', field: accountField } },
-        `[Sentinel] a login came without "${accountField}", so it is not counted per account. If your form names it otherwise, set login.accountField`
+        { sentinel: { event: 'field_missing', option, field } },
+        `[Sentinel] a request came without "${field}", so ${FIELD_CHECKS[option]}. If your form names it otherwise, set ${option}`
       )
     }
-    this.#accountFieldChecked = true
+    this.#checkedFields.add(option)
   }
 
   /**

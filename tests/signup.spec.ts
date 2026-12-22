@@ -240,4 +240,15 @@ test.group('Signup | Retries and hidden fields', () => {
       E_DISPOSABLE_EMAIL
     )
   })
+
+  test('a form without the fields of the config is logged once per field', async ({ assert }) => {
+    const sentinel = createSentinel({ leakedPasswords: { enabled: true, check: () => 0 } })
+    const warnings: any[] = []
+    ;(sentinel as any).logger = { warn: (fields: any) => warnings.push(fields.sentinel.option) }
+    for (let i = 0; i < 3; i++) {
+      const body = { mail: 'a@mailinator.com', pass: 'x' }
+      await run(protect(sentinel, 'signup'), createContext({ body }))
+    }
+    assert.deepEqual(warnings, ['signup.emailField', 'leakedPasswords.passwordField'])
+  })
 })
