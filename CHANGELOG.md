@@ -65,6 +65,8 @@ frontend to get the fix of the browser client.
 - Logging in as `Jane@x.com` no longer wipes the failures counted on `jane@x.com`, two
   accounts for a database that is case sensitive.
 - Disposable domains written with Unicode lookalikes (`ⓜailinator.com`) are recognized.
+- An IP that the proxy sends with a port (`203.0.113.7:5001`) is counted without it: each
+  connection was a new IP, so no limit held.
 - An IP that keeps retrying while its failed signups are blocked no longer fills the
   signups counter, which blocked it longer.
 - The `skip` example of the README and of the generated config skipped every request

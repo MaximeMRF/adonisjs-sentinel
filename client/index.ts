@@ -230,7 +230,7 @@ export function createSentinel(options: SentinelClientOptions): SentinelClient {
       // CSRF refusal that redirects) that would stay unnoticed
       if (response.status !== 204 && response.status !== 429) {
         console.warn(
-          `[sentinel] the beacon was not recorded (${url} answered ${response.status}). Check the route, and enableXsrfCookie in config/shield.ts`
+          `[sentinel] the beacon was not recorded (${url} ${response.redirected ? 'was redirected, as when Shield refuses it' : `answered ${response.status}`}). Check the route, and enableXsrfCookie in config/shield.ts`
         )
       }
     } catch {

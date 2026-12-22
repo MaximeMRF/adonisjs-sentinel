@@ -27,9 +27,16 @@ import type {
 
 /**
  * `::ffff:1.2.3.4` -> `1.2.3.4` (what Node reports on dual-stack sockets).
+ * Some proxies add the port of the client to `X-Forwarded-For`
+ * (`1.2.3.4:5001`, `[2001:db8::1]:5001`): left there, every connection would
+ * be a new IP and no counter would hold.
  */
 function normalizeIp(ip: string): string {
-  const trimmed = ip.trim().toLowerCase()
+  const trimmed = ip
+    .trim()
+    .toLowerCase()
+    .replace(/^\[([^\]]+)\](?::\d+)?$/, '$1')
+    .replace(/^((?:\d+\.){3}\d+):\d+$/, '$1')
   if (trimmed.startsWith('::ffff:') && isIPv4(trimmed.slice(7))) {
     return trimmed.slice(7)
   }

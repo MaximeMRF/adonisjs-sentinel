@@ -62,6 +62,11 @@ export default class SentinelProvider {
       const raw = this.app.config.get<unknown>('sentinel', defineConfig())
       const source = () => this.resolveConfig(raw)
       const config = await source()
+      if (!this.app.container.hasBinding('limiter.manager')) {
+        throw new Error(
+          '[Sentinel] @adonisjs/limiter is not registered. Run "node ace add @adonisjs/limiter"'
+        )
+      }
       const limiter = await resolver.make('limiter.manager')
       const logger = await resolver.make('logger')
       const logKey = this.logKey(config)

@@ -82,7 +82,7 @@ The account counter is scoped to the IP: someone typing wrong passwords for `jan
 
 The overall account counter (`maxAttemptsPerAccount`) slows down attacks spread over many IPs, but it is off by default: reaching it blocks the owner too, from every IP, and a login of the owner does not reset it. Anyone with enough IPs could then keep an account locked. Turn it on with a high value (`maxAttemptsPerAccount: 50`) only if you accept that trade-off.
 
-An account is the text of the field, trimmed and in lower case. When your app finds one account under several spellings, each one has its own counter, and only the counter per IP limits them together. It happens with `normalizeEmail()` (`j.doe@gmail.com` is `jdoe@gmail.com`), and with MySQL, which ignores accents by default (`jané` is `jane`): a login validator that only accepts ASCII emails, or a `_bin` collation on the column, closes the second case.
+An account is the text of the field, trimmed and in lower case. A successful login resets its counter for that IP. Typed with capitals (`Jane@x.com`), it only gives its own point back, and the earlier failures stay until the window ends: in some databases, `Jane@x.com` and `jane@x.com` are two accounts. When your app finds one account under several spellings, each one has its own counter, and only the counter per IP limits them together. It happens with `normalizeEmail()` (`j.doe@gmail.com` is `jdoe@gmail.com`), and with MySQL, which ignores accents by default (`jané` is `jane`): a login validator that only accepts ASCII emails, or a `_bin` collation on the column, closes the second case.
 
 `false` turns a counter off. Already rate limiting your login yourself? `login: { rateLimit: false }` keeps only the device counter of the browser client, when `maxAttemptsPerDevice` is set.
 
@@ -316,7 +316,7 @@ A few things to know:
 
 Every limit is keyed on `request.ip()`. Behind nginx, Cloudflare or a cloud load balancer, configure [`trustProxy`](https://docs.adonisjs.com/guides/basics/request#trusting-proxy-servers) in `config/app.ts`, or every visitor shares the IP of the proxy and gets blocked together.
 
-The opposite mistake is worse: `trustProxy: true` (or `() => true`) trusts the `X-Forwarded-For` sent by anyone. An attacker then changes IP at every request and no per-IP counter holds, and can get someone else's IP blocked. Trust the addresses of your proxies only:
+The opposite mistake is worse: `trustProxy: true` (or `() => true`) trusts the `X-Forwarded-For` sent by anyone. An attacker then changes IP at every request and no per-IP counter holds, and can get someone else's IP blocked. Trust the addresses of your proxies only. An IP sent with a port (`203.0.113.7:5001`, as some load balancers do) is counted without it:
 
 ```ts
 // config/app.ts
@@ -548,7 +548,7 @@ During the outage:
 - they start from zero at both ends of the outage;
 - a browser token could be replayed once per process.
 
-Updates made after the response (points given back on success) never turn into a `500`: a failure is logged. The beacon goes on without its rate limit if even the memory fails. `sentinel:reset-limits` asks the store itself and fails when it is down: it runs in its own process, which cannot reach the memory of the server. With the `memory` store, there is nothing to fall back to.
+Updates made after the response (points given back on success) never turn into a `500`: a failure is logged. The beacon goes on without its rate limit if even the memory fails. `sentinel:reset-limits` asks the store itself and fails when it is down (with a Redis that never stops reconnecting, as below, stop it with Ctrl+C): it runs in its own process, which cannot reach the memory of the server. With the `memory` store, there is nothing to fall back to.
 
 ### Redis: two settings to change
 
@@ -612,6 +612,8 @@ await axios.post('/login', data, { headers: await sentinel.headers() })
 Call `headers()` for every request: each token is accepted once. Only send it to your own app, not to a third-party API.
 
 When the token cannot be built within 3 seconds (`timeoutMs` option of `createSentinel`), `headers()` returns `{}` and the request is sent without it: the form never hangs, and the server answers as for any missing token.
+
+Chrome may print warnings about the Summarizer API in the console: they come from a signal of FPScanner and are harmless.
 
 #### HTML forms
 

@@ -455,6 +455,15 @@ test.group('Login | IP identity', () => {
     assert.instanceOf(error, E_TOO_MANY_ATTEMPTS)
   })
 
+  test('counts an IP sent with a port without it', ({ assert }) => {
+    const sentinel = setup()
+    assert.equal(sentinel.ipIdentity('203.0.113.7:5001'), '203.0.113.7')
+    assert.equal(sentinel.ipIdentity('[2001:db8::1]:5001'), '2001:db8:0:0::/64')
+    assert.equal(sentinel.ipIdentity('[2001:db8::1]'), '2001:db8:0:0::/64')
+    assert.equal(sentinel.ipIdentity('[::ffff:203.0.113.7]:5001'), '203.0.113.7')
+    assert.equal(sentinel.ipIdentity('2001:db8::1'), '2001:db8:0:0::/64')
+  })
+
   test('counts IPv6 addresses per /64', async ({ assert }) => {
     const sentinel = setup({ login: { maxAttemptsPerIp: 3 } })
     for (const [i, ip] of [
