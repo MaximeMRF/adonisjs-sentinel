@@ -82,7 +82,7 @@ The account counter is scoped to the IP: someone typing wrong passwords for `jan
 
 The overall account counter (`maxAttemptsPerAccount`) slows down attacks spread over many IPs, but it is off by default: reaching it blocks the owner too, from every IP, and a login of the owner does not reset it. Anyone with enough IPs could then keep an account locked. Turn it on with a high value (`maxAttemptsPerAccount: 50`) only if you accept that trade-off.
 
-An account is the text of the field, trimmed and in lower case. If your app treats `j.doe@gmail.com` and `jdoe@gmail.com` as one account (`normalizeEmail()`), each spelling has its own counter: only the counter per IP limits them together.
+An account is the text of the field, trimmed, without case nor accents (MySQL finds `jane` when asked for `Jané`). If your app treats `j.doe@gmail.com` and `jdoe@gmail.com` as one account (`normalizeEmail()`), each spelling has its own counter: only the counter per IP limits them together.
 
 `false` turns a counter off. Already rate limiting your login yourself? `login: { rateLimit: false }` keeps only the device counter of the browser client, when `maxAttemptsPerDevice` is set.
 
@@ -640,7 +640,7 @@ router.post('/_sentinel', () => {}).use(middleware.sentinel('beacon'))
 sentinel.beacon('/_sentinel')
 ```
 
-The browser check never blocks the beacon, whatever the mode (an error would be flashed to the session of a real visitor): it answers `204` and logs one `info` line, `[Sentinel] BEACON clean`, `flagged hasUTCTimezone`, `bot hasWebdriver hasCDP` or `invalid E_FP_TOKEN_MISSING`, with the page, the `fsid`, the matched rules and their [evidence](#logging) when enabled. The client sends the `XSRF-TOKEN` cookie of AdonisJS as `X-XSRF-TOKEN`. Shield accepts it only with `csrf.enableXsrfCookie: true` in `config/shield.ts`: the Inertia starter kits set it, the hypermedia one does not, and the beacon is then refused with a redirect (the browser console shows a warning). Page views without a beacon come from clients that do not run JavaScript, most scripts and crawlers.
+The beacon needs `fingerprint.enabled: true`: without it, the route answers `204` and logs nothing. The browser check never blocks the beacon, whatever the mode (an error would be flashed to the session of a real visitor): it answers `204` and logs one `info` line, `[Sentinel] BEACON clean`, `flagged hasUTCTimezone`, `bot hasWebdriver hasCDP` or `invalid E_FP_TOKEN_MISSING`, with the page, the `fsid`, the matched rules and their [evidence](#logging) when enabled. The client sends the `XSRF-TOKEN` cookie of AdonisJS as `X-XSRF-TOKEN`. Shield accepts it only with `csrf.enableXsrfCookie: true` in `config/shield.ts`: the Inertia starter kits set it, the hypermedia one does not, and the beacon is then refused with a redirect (the browser console shows a warning). Page views without a beacon come from clients that do not run JavaScript, most scripts and crawlers.
 
 The route is public, so it is rate limited per IP (IPv6 per /64): 30 beacons per minute by default, for one per page load. Above the limit, `count` mode logs `[Sentinel] COUNT beacon E_TOO_MANY_ATTEMPTS (would have blocked)` instead of the verdict line, without reading the token, and `block` mode answers a bare `429` with `Retry-After` before reading the token: no decryption, no nonce written, nothing flashed. The rule has its own `mode`, so the beacon can stay in `count` while login is in `block`:
 

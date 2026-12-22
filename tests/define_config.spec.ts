@@ -85,6 +85,14 @@ test.group('defineConfig', () => {
       [{ signup: { emailField: null } }, /signup\.emailField/],
       [{ fingerprint: { maxAgeMs: Number.NaN } }, /fingerprint\.maxAgeMs/],
       [{ skip: true }, /skip must be a function/],
+      [{ login: { maxAttemptsPerIp: '20' } }, /maxAttemptsPerIp .* not "20" \(string\)/],
+      [{ leakedPasswords: true }, /leakedPasswords must be an object/],
+      [{ login: null }, /login must be an object/],
+      [[], /the config must be an object/],
+      [{ fingerprint: { ignoreRules: null } }, /ignoreRules must be a list/],
+      [{ fingerprint: { ignoreRules: ['hasCPD'] } }, /not "hasCPD".*Known rules: .*hasCDP/],
+      [{ fingerprint: { encryptionKey: 12345 } }, /encryptionKey must be a string/],
+      [{ logging: { account: 'none' } }, /logging\.account must be/],
       [{ login: { isSuccessful: 'x' } }, /login\.isSuccessful must be a function/],
     ]
     for (const [config, message] of wrong) {

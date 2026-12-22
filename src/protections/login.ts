@@ -2,19 +2,10 @@ import { setTimeout } from 'node:timers/promises'
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 import { errors as limiterErrors } from '@adonisjs/limiter'
+import { normalizeAccount } from '../account.js'
 import { E_TOO_MANY_ATTEMPTS } from '../errors.js'
 import { fieldValues } from '../request_fields.js'
 import type { Counter, LoginCounter, Sentinel } from '../sentinel.js'
-
-/**
- * Normalizes the account identifier from an untrusted body. Anything that
- * is not a string (number, array, object...) is ignored.
- */
-function normalizeAccount(input: unknown): string | undefined {
-  if (typeof input !== 'string') return undefined
-  const account = input.trim().toLowerCase()
-  return account.length > 0 ? account : undefined
-}
 
 type LoginCounterEntry = Counter & {
   onSuccess: 'decrement' | 'delete'
@@ -169,8 +160,10 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
   } catch (error) {
     // Refused before any password was checked: the counters already charged
     // get their points back. Otherwise a client blocked on one account that
-    // keeps retrying would end up blocking everyone behind its IP
-    if (error instanceof E_TOO_MANY_ATTEMPTS) {
+    // keeps retrying would end up blocking everyone behind its IP. Not with
+    // several accounts in the request, which no form sends: a blocked account
+    // next to a random one would create keys in the store for free
+    if (error instanceof E_TOO_MANY_ATTEMPTS && accounts.length <= 1) {
       for (const counter of reserved) {
         await sentinel.afterResponse(() =>
           sentinel.limiter(counter.options).decrement(counter.key, points(counter))

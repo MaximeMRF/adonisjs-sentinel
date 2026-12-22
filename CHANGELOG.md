@@ -16,8 +16,8 @@ frontend to get the fix of the browser client.
 - The config is checked more strictly, at boot and on `reload()`. These are now errors:
   an unknown option (`maxAttempsPerIp`), a `mode` other than `'block'` or `'count'`
   (`'Block'` used to block nothing, silently), a limit that is not an integer of 1 or
-  more (or `false`), a boolean given as a string, an empty field name, an unknown
-  `limiterStore`. An option set to `undefined` gets its default.
+  more (or `false`), a value of the wrong type, an empty field name, an unknown rule in
+  `ignoreRules`, an unknown `limiterStore`. An option set to `undefined` gets its default.
 - `Sentinel#weight()` is now async (`await sentinel.weight(ctx, rule)`), for
   `weights.custom`.
 - New members in exported types: `aiAgent` in `SentinelDetections` and
@@ -59,6 +59,9 @@ frontend to get the fix of the browser client.
   string and body, nested and `"user.email"` key). With `accountField: 'user.email'`,
   or a controller reading `request.body()`, a bot could show Sentinel another account
   than the one it attacked, and was only limited per IP.
+- An account sent as a JSON number (a phone number...) is counted like its text: it was
+  only limited per IP. Accents and invisible characters no longer make a new account
+  either, as MySQL ignores them by default.
 - An IP that keeps retrying while its failed signups are blocked no longer fills the
   signups counter, which blocked it longer.
 - The `skip` example of the README and of the generated config skipped every request
@@ -69,6 +72,9 @@ frontend to get the fix of the browser client.
 
 ### Security
 
+- A signup with a huge email (100 KB of dots) froze the server for several seconds,
+  without an account and before any counter, in both modes. The `notDisposable()` rule
+  was concerned too when it runs without `email()` before it.
 - The `warn` line of a failing limiter store no longer holds the error, whose command or
   SQL contains the keys of the counters (IP, hashed account).
 - A refused HTML form no longer flashes `passwordConfirmation` to the session

@@ -47,6 +47,19 @@ test.group('Disposable emails', () => {
     }
   })
 
+  test('a huge domain does not freeze the server', ({ assert }) => {
+    const list = createList()
+    const start = performance.now()
+    assert.isNull(list.domainOf(`x@${'a.'.repeat(50_000)}mailinator.com`))
+    // 8 seconds without the limit
+    assert.isBelow(performance.now() - start, 500)
+
+    const label = 'a'.repeat(63)
+    const longest = `${label}.${label}.${label}.${'b'.repeat(46)}.mailinator.com`
+    assert.lengthOf(longest, 253)
+    assert.equal(list.domainOf(`x@${longest}.`), 'mailinator.com')
+  })
+
   test('accepts domains of your own', ({ assert }) => {
     const list = createList()
     list.add('Competitor-Trash.io')

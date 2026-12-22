@@ -357,6 +357,32 @@ test.group('Login | Account sent twice', () => {
     assert.equal(checked, 5)
   })
 
+  test('a number and other spellings are the same account', async ({ assert }) => {
+    const phone = await reached(createSentinel(), (i) =>
+      createContext({ body: { email: i % 2 ? 33612345678 : '33612345678' } })
+    )
+    assert.equal(phone, 5)
+
+    const spellings = ['jane@x.com', 'JANÉ@x.com', 'jàne@x.com', 'ja\u200Bne@x.com', ' jane@x.com']
+    const jane = await reached(createSentinel(), (i) =>
+      createContext({ body: { email: spellings[i % spellings.length] } })
+    )
+    assert.equal(jane, 5)
+  })
+
+  test('a blocked account sent with random ones costs the IP', async ({ assert }) => {
+    const sentinel = createSentinel({ login: { maxAttemptsPerIp: 10 } })
+    let last: any
+    for (let i = 0; i < 12; i++) {
+      const ctx = createContext({ body: { email: 'victim@x.com' } })
+      ctx.request.updateQs({ email: `r${i}@x.com` })
+      last = await run(protect(sentinel, 'login'), ctx, (c) => c.response.status(400)).catch(
+        (e) => e
+      )
+    }
+    assert.equal(last.message, 'Too many login attempts from this IP address')
+  })
+
   test('a login on another account does not wipe the failures of the victim', async ({
     assert,
   }) => {
@@ -380,6 +406,8 @@ test.group('Login | Account sent twice', () => {
     const warnings: any[] = []
     ;(sentinel as any).logger = { warn: (fields: any) => warnings.push(fields.sentinel) }
     await run(protect(sentinel, 'login'), createContext())
+    assert.lengthOf(warnings, 0)
+    await run(protect(sentinel, 'login'), createContext({ body: { email: null, password: 'x' } }))
     assert.lengthOf(warnings, 0)
     for (let i = 0; i < 3; i++) {
       await run(protect(sentinel, 'login'), createContext({ body: { username: 'jane' } }))

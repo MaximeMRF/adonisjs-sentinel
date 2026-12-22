@@ -2,6 +2,7 @@ import { isIP } from 'node:net'
 import { BaseCommand, flags } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 import type { LimiterConsumptionOptions } from '@adonisjs/limiter/types'
+import { normalizeAccount } from '../src/account.js'
 import type { SentinelMode } from '../src/types.js'
 
 const MODES: SentinelMode[] = ['block', 'count']
@@ -61,7 +62,7 @@ export default class SentinelResetLimits extends BaseCommand {
 
     const counters: [LimiterConsumptionOptions | undefined, string][] = []
     const ip = this.ip ? sentinel.ipIdentity(this.ip) : undefined
-    const account = this.account?.trim().toLowerCase()
+    const account = normalizeAccount(this.account)
     const fsid = this.fsid?.trim()
     for (const mode of MODES) {
       if (ip) {

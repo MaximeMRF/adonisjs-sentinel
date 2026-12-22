@@ -544,7 +544,7 @@ test.group('Provider', () => {
         {
           sentinel: {
             event: 'reload_failed',
-            reason: `mode must be 'block' or 'count', not "Block"`,
+            reason: `mode must be 'block' or 'count', not "Block" (string)`,
           },
         },
       ]
@@ -556,17 +556,20 @@ test.group('Provider', () => {
     const warnings: any[] = []
     const logger = { warn: (fields: any) => warnings.push(fields.sentinel) }
     const sentinel = new Sentinel(
-      defineConfig({ mode: 'block', signup: { mode: 'count' } }),
+      defineConfig({
+        mode: 'block',
+        signup: { mode: 'count' },
+        fingerprint: { enabled: true, encryptionKey: 'key' },
+      }),
       { use: () => ({}) as never },
       logger as never
     )
-    await sentinel.reload({ mode: 'block', signup: { mode: 'count' } })
+    const fingerprint = { enabled: true, encryptionKey: 'key' }
+    await sentinel.reload({ mode: 'block', signup: { mode: 'count' }, fingerprint })
     assert.lengthOf(warnings, 0)
 
     await sentinel.reload({ mode: undefined, login: { mode: 'block' } })
-    assert.deepEqual(warnings, [
-      { event: 'reload_relaxed', rules: ['fingerprint', 'beacon', 'leakedPasswords'] },
-    ])
+    assert.deepEqual(warnings, [{ event: 'reload_relaxed', rules: ['fingerprint', 'beacon'] }])
   })
 
   test('a config provider that returns nothing is refused, not replaced by the defaults', async ({

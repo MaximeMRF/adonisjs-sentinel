@@ -6,6 +6,11 @@ import { readFileSync } from 'node:fs'
  */
 const BUNDLED_LIST = new URL('../../data/disposable_email_domains.txt', import.meta.url)
 
+/**
+ * Longest domain name of the DNS (a final dot comes on top).
+ */
+const MAX_DOMAIN = 253
+
 export function parseDomains(text: string): string[] {
   return text
     .split('\n')
@@ -55,12 +60,13 @@ export class DisposableEmails {
     }
 
     const domains = this.#load()
-    const labels = email
-      .slice(at + 1)
-      .trim()
-      .toLowerCase()
-      .replace(/\.$/, '')
-      .split('.')
+    const domain = email.slice(at + 1).trim()
+    // Runs before the validator of the app: without this limit, 100 KB of
+    // labels would freeze the server for seconds
+    if (domain.length > MAX_DOMAIN + 1) {
+      return null
+    }
+    const labels = domain.toLowerCase().replace(/\.$/, '').split('.')
 
     for (let i = 0; i < labels.length - 1; i++) {
       const candidate = labels.slice(i).join('.')

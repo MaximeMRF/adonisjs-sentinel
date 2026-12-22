@@ -64,6 +64,8 @@ const RULES: [
   ['hasPlatformMismatch', 'high', hasPlatformMismatch],
 ]
 
+export const RULE_NAMES = RULES.map(([name]) => name)
+
 /**
  * Runs every rule. A rule that throws counts as not detected, like in
  * FPScanner: the payload is validated beforehand, so a throw is a bug.

@@ -1,5 +1,6 @@
 import string from '@adonisjs/core/helpers/string'
-import type { SentinelConfig, SentinelConfigInput } from './types.js'
+import { RULE_NAMES } from './fpscanner/rules.js'
+import type { SentinelConfig, SentinelConfigInput, SentinelDetections } from './types.js'
 
 /**
  * Key of the sandbox and of the examples. It is public, so it is refused
@@ -72,6 +73,13 @@ const DEFAULTS: SentinelConfig = {
   },
 }
 
+const DETECTION_RULES: (keyof SentinelDetections)[] = [
+  ...RULE_NAMES,
+  'userAgentMismatch',
+  'incompleteSignals',
+  'aiAgent',
+]
+
 type Section = Exclude<keyof SentinelConfig, 'mode' | 'limiterStore' | 'skip'>
 
 /**
@@ -94,6 +102,13 @@ const OPTIONAL: { [S in Section]: (keyof SentinelConfig[S])[] } = {
 function assertKnownOptions(config: SentinelConfigInput) {
   const sections = Object.keys(OPTIONAL) as Section[]
   const check = (prefix: string, value: object | undefined, known: string[]) => {
+    if (
+      value !== undefined &&
+      (typeof value !== 'object' || value === null || Array.isArray(value))
+    ) {
+      const name = prefix ? prefix.slice(0, -1) : 'the config'
+      throw new Error(`[Sentinel] ${name} must be an object`)
+    }
     for (const name of Object.keys(value ?? {})) {
       if (!known.includes(name)) {
         throw new Error(
@@ -181,6 +196,14 @@ export function defineConfig(config: SentinelConfigInput = {}): SentinelConfig {
 }
 
 /**
+ * A refused value for an error message: `"20" (string)`.
+ */
+function received(value: unknown): string {
+  const text = typeof value === 'number' ? String(value) : JSON.stringify(value)
+  return `${String(text).slice(0, 50)} (${typeof value})`
+}
+
+/**
  * Anything but 'block' only observes: a typo such as 'Block' would turn the
  * protection off without a word.
  */
@@ -195,9 +218,7 @@ function assertModes(config: SentinelConfig) {
   }
   for (const [name, mode] of Object.entries(modes)) {
     if (mode !== undefined && mode !== 'block' && mode !== 'count') {
-      throw new Error(
-        `[Sentinel] ${name} must be 'block' or 'count', not ${String(JSON.stringify(mode)).slice(0, 50)}`
-      )
+      throw new Error(`[Sentinel] ${name} must be 'block' or 'count', not ${received(mode)}`)
     }
   }
 }
@@ -220,7 +241,9 @@ function assertLimits({ login, signup, fingerprint, beacon }: SentinelConfig) {
   }
   for (const [name, limit] of Object.entries(limits)) {
     if (limit !== false && (!Number.isSafeInteger(limit) || limit < 1)) {
-      throw new Error(`[Sentinel] ${name} must be an integer of 1 or more, or false to turn it off`)
+      throw new Error(
+        `[Sentinel] ${name} must be an integer of 1 or more, or false to turn it off, not ${received(limit)}`
+      )
     }
   }
 }
@@ -249,6 +272,23 @@ function assertTypes({
     if (typeof value !== 'boolean') {
       throw new Error(`[Sentinel] ${name} must be true or false`)
     }
+  }
+
+  // Not shown: it may be a real key
+  if (typeof fingerprint.encryptionKey !== 'string') {
+    throw new Error('[Sentinel] fingerprint.encryptionKey must be a string')
+  }
+  if (logging.account !== false && !['hash', 'plain'].includes(logging.account)) {
+    throw new Error("[Sentinel] logging.account must be 'hash', 'plain' or false")
+  }
+  const ignored: unknown = fingerprint.ignoreRules
+  const unknownRule = Array.isArray(ignored)
+    ? ignored.find((rule) => !DETECTION_RULES.includes(rule))
+    : ignored
+  if (!Array.isArray(ignored) || unknownRule !== undefined) {
+    throw new Error(
+      `[Sentinel] fingerprint.ignoreRules must be a list of rules, not ${received(unknownRule)}. Known rules: ${DETECTION_RULES.join(', ')}`
+    )
   }
 
   const names = {

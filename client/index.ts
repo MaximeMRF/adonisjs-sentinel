@@ -134,6 +134,12 @@ export function createSentinel(options: SentinelClientOptions): SentinelClient {
   const key = options.key
   const headerName = options.headerName ?? HEADER_NAME
   const timeoutMs = options.timeoutMs ?? 3000
+  if (!key) {
+    // A build without the variable: no token, so the beacon would stay silent
+    console.warn(
+      '[sentinel] no key: set VITE_SENTINEL_FINGERPRINT_KEY and rebuild the frontend. Requests go without a browser token'
+    )
+  }
 
   let signalsPromise: Promise<FingerprintSignals> | null = null
 

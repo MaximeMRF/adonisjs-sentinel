@@ -257,7 +257,10 @@ export class Sentinel {
     const nextLogKey = this.#logKeyResolver ? this.#logKeyResolver(next) : this.logKey
     const nextLeakedPasswords = this.#createLeakedPasswords(next)
     const relaxed = RULES.filter(
-      (rule) => this.modeFor(rule) === 'block' && (next[rule].mode ?? next.mode) === 'count'
+      (rule) =>
+        this.#isOn(rule) &&
+        this.modeFor(rule) === 'block' &&
+        (next[rule].mode ?? next.mode) === 'count'
     )
     this.#config = next
     this.#leakedPasswords = nextLeakedPasswords
@@ -270,6 +273,13 @@ export class Sentinel {
       )
     }
     return next
+  }
+
+  #isOn(rule: SentinelRule): boolean {
+    if (rule === 'fingerprint' || rule === 'beacon') {
+      return this.config.fingerprint.enabled
+    }
+    return rule === 'leakedPasswords' ? this.config.leakedPasswords.enabled : true
   }
 
   /**
@@ -509,8 +519,9 @@ export class Sentinel {
       return
     }
     if (account === undefined) {
-      // A request without any input (a probe, an empty body) tells nothing
-      if (Object.keys(ctx.request.all()).length === 0) {
+      // A request without any input (a probe) and an empty field tell nothing
+      const input = ctx.request.all()
+      if (Object.keys(input).length === 0 || ctx.request.input(accountField) !== undefined) {
         return
       }
       this.logger.warn(
@@ -533,12 +544,14 @@ export class Sentinel {
    * The account as written in the logs, see `logging.account`.
    */
   logAccount(input: unknown): string | undefined {
-    if (typeof input !== 'string' || this.config.logging.account === false) {
+    const isAccount = typeof input === 'string' || typeof input === 'number'
+    if (!isAccount || this.config.logging.account === false) {
       return undefined
     }
-    const account = input.trim().toLowerCase()
+    const account = String(input).trim().toLowerCase()
     if (this.config.logging.account === 'plain') {
-      return account
+      // Sent by the client: cut, like the user agent
+      return account.slice(0, 256)
     }
     const hash = this.logKey
       ? createHmac('sha256', this.logKey).update(account)
