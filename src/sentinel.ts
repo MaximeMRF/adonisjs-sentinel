@@ -496,12 +496,14 @@ export class Sentinel {
       return
     }
     this.#lastStoreWarning = now
-    const reason = failureReason(error)
+    const name = failureReason(error)
     // Not the error: it holds the command or the SQL, so our keys (an IP, a
     // hashed account)
     const detail = String((error as Error | undefined)?.message ?? '')
       .replaceAll(/sentinel:[^\s'"`,)]+/g, 'sentinel:…')
       .slice(0, 500)
+    // A bare `Error` tells nothing (a frozen Redis: "Command timed out")
+    const reason = name === 'Error' && detail ? detail : name
     this.logger.warn(
       { sentinel: { event: 'store_unavailable', reason, detail } },
       `[Sentinel] the limiter store failed (${reason}), counting in memory until it answers again (counters per process)`

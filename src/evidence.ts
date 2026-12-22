@@ -24,6 +24,9 @@ function clip(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.slice(0, 16).map(clip)
   }
+  if (value && typeof value === 'object') {
+    return clipDeep(value as Record<string, unknown>)
+  }
   return value
 }
 
@@ -105,12 +108,9 @@ const EXTRACTORS: Record<keyof SentinelDetections, Extractor> = {
 
 function clipDeep(value: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [
-      key,
-      child && typeof child === 'object' && !Array.isArray(child)
-        ? clipDeep(child as Record<string, unknown>)
-        : clip(child),
-    ])
+    Object.entries(value)
+      .slice(0, 16)
+      .map(([key, child]) => [key.slice(0, 64), clip(child)])
   )
 }
 

@@ -43,14 +43,12 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
   const ip = sentinel.ipIdentity(ctx.request.ip())
   // More than one when the client sends the field in several places: each one
   // is counted, the controller may read any of them
-  const accounts = [
-    ...new Set(
-      fieldValues(ctx, config.accountField)
-        .map(normalizeAccount)
-        .filter((value) => value !== undefined)
-    ),
-  ]
+  const values = fieldValues(ctx, config.accountField)
+  const accounts = [...new Set(values.map(normalizeAccount).filter((value) => value !== undefined))]
   const account = accounts.at(0)
+  // Where the database tells `Jane` from `jane`, they share a counter here:
+  // logging in to one must not wipe the failures on the other
+  const isExact = values.length === 1 && String(values[0]).trim() === account
   sentinel.checkAccountField(ctx, account)
   const fsid = sentinel.state(ctx).fingerprint?.fsid
 
@@ -99,7 +97,7 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
         // counter only gets its points back: one login of the owner must not
         // wipe an attack spread over many IPs. With several accounts in the
         // request, nothing tells which one logged in: no counter is wiped
-        onSuccess: name === 'accountAndIp' && accounts.length === 1 ? 'delete' : 'decrement',
+        onSuccess: name === 'accountAndIp' && isExact ? 'delete' : 'decrement',
       })
     }
   }
@@ -150,11 +148,15 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
   const points = (counter: LoginCounterEntry) => sentinel.amount(counter, weight)
   const reserved: LoginCounterEntry[] = []
   try {
+    if (accountsPerIp && mode === 'block') {
+      // First: a refusal must not leave a key per account in the store
+      await refuseNewAccount(sentinel, ctx, accountsPerIp)
+    }
     for (const counter of counters) {
       await sentinel.consume(ctx, 'login', counter, points(counter))
       reserved.push(counter)
     }
-    if (accountsPerIp) {
+    if (accountsPerIp && !accountsPerIp.charged) {
       await takeSlot(sentinel, ctx, accountsPerIp)
     }
   } catch (error) {
@@ -206,6 +208,21 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
         sentinel.limiter(accountsPerIp.slots.options).decrement(accountsPerIp.slots.key, 1)
       )
     }
+  }
+}
+
+/**
+ * Refuses an account not counted yet once the IP reached the limit: starts
+ * the block and emits "limit:exceeded". Goes on in count mode only.
+ */
+async function refuseNewAccount(sentinel: Sentinel, ctx: HttpContext, accounts: AccountsCounter) {
+  const { counter, marker } = accounts
+  if (
+    (await sentinel.limiter(marker.options).remaining(marker.key)) > 0 &&
+    (await sentinel.limiter(counter.options).remaining(counter.key)) === 0
+  ) {
+    await sentinel.consume(ctx, 'login', counter)
+    accounts.charged = true
   }
 }
 

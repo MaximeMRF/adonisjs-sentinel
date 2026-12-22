@@ -8,7 +8,8 @@ minor version may contain breaking changes.
 **Upgrading from 0.1:** nothing to change if your config is valid. The new options are
 off by default, and `config/sentinel.ts` is not rewritten: copy the ones you want from
 the README. If your config has a `skip` that compares a header with an env variable,
-check that it refuses a missing variable (see "Skipping requests"). Rebuild your
+check that it refuses a missing variable, or every request is skipped and nothing is
+protected (see "Skipping requests"). Rebuild your
 frontend to get the fix of the browser client.
 
 ### Breaking
@@ -60,8 +61,10 @@ frontend to get the fix of the browser client.
   or a controller reading `request.body()`, a bot could show Sentinel another account
   than the one it attacked, and was only limited per IP.
 - An account sent as a JSON number (a phone number...) is counted like its text: it was
-  only limited per IP. Accents and invisible characters no longer make a new account
-  either, as MySQL ignores them by default.
+  only limited per IP.
+- Logging in as `Jane@x.com` no longer wipes the failures counted on `jane@x.com`, two
+  accounts for a database that is case sensitive.
+- Disposable domains written with Unicode lookalikes (`ⓜailinator.com`) are recognized.
 - An IP that keeps retrying while its failed signups are blocked no longer fills the
   signups counter, which blocked it longer.
 - The `skip` example of the README and of the generated config skipped every request

@@ -60,7 +60,7 @@ router.post('/forgot-password', [PasswordsController, 'store']).use(middleware.s
 
 That's it. No change in your controllers or views. **Your login field is not `email`?** Set `login.accountField` (`'username'`, `'user.email'`...), or failed logins are only counted per IP. The argument is type checked: `middleware.sentinel('logn')` does not compile.
 
-**Try it:** fail 6 logins with the same email. The 6th one logs `[Sentinel] COUNT login E_TOO_MANY_ATTEMPTS (would have blocked)`. With `SENTINEL_MODE=block` in `.env` and a restart, it gets a `429` instead. In the tests of your app, keep `SENTINEL_MODE=count` (`.env.test`), or a suite that logs in often gets blocked.
+**Try it:** fail 6 logins with the same email. The 6th one logs `[Sentinel] COUNT login E_TOO_MANY_ATTEMPTS (would have blocked)`. With `SENTINEL_MODE=block` in `.env` and a restart, it is refused instead: a `429` for an API, a redirect back with the error for an HTML form. In the tests of your app, keep `SENTINEL_MODE=count` (`.env.test`), or a suite that logs in often gets blocked.
 
 ### Login
 
@@ -82,7 +82,7 @@ The account counter is scoped to the IP: someone typing wrong passwords for `jan
 
 The overall account counter (`maxAttemptsPerAccount`) slows down attacks spread over many IPs, but it is off by default: reaching it blocks the owner too, from every IP, and a login of the owner does not reset it. Anyone with enough IPs could then keep an account locked. Turn it on with a high value (`maxAttemptsPerAccount: 50`) only if you accept that trade-off.
 
-An account is the text of the field, trimmed, without case nor accents (MySQL finds `jane` when asked for `Jané`). If your app treats `j.doe@gmail.com` and `jdoe@gmail.com` as one account (`normalizeEmail()`), each spelling has its own counter: only the counter per IP limits them together.
+An account is the text of the field, trimmed and in lower case. When your app finds one account under several spellings, each one has its own counter, and only the counter per IP limits them together. It happens with `normalizeEmail()` (`j.doe@gmail.com` is `jdoe@gmail.com`), and with MySQL, which ignores accents by default (`jané` is `jane`): a login validator that only accepts ASCII emails, or a `_bin` collation on the column, closes the second case.
 
 `false` turns a counter off. Already rate limiting your login yourself? `login: { rateLimit: false }` keeps only the device counter of the browser client, when `maxAttemptsPerDevice` is set.
 
@@ -110,7 +110,7 @@ declare module '@adonisjs/core/http' {
 }
 ```
 
-Do not test `ctx.auth.use('web').user` instead: with `silent_auth`, it is also set for a visitor who was already logged in. They could then try passwords on other accounts, every failure counted as a success.
+Do not test `ctx.auth.use('web').user` instead: with `silent_auth`, it is also set for a visitor who was already logged in. They could then try passwords on other accounts, every failure counted as a success. For the same reason, put `middleware.guest()` before Sentinel when you use it: its redirect of a logged in visitor would count as a successful login.
 
 #### Accounts per IP (experimental)
 
@@ -134,7 +134,7 @@ Know its other limits before you turn it on in `block`:
 
 ### Signup
 
-Disposable emails get a `422`, and an IP can create 10 accounts per hour (then blocked 1 hour): not fewer, an IPv4 is often shared by many people. Only successful signups count: a validation error gives the point back, like a failed login does (same success check, `signup.isSuccessful` to override it).
+Disposable emails get a `422`, and an IP can create 10 accounts per hour (then blocked 1 hour): not fewer, an IPv4 is often shared by many people. Only successful signups count: a validation error gives the point back, like a failed login does (same success check, `signup.isSuccessful` to override it). As for the login, signups in progress hold their point: more than 10 at the same moment behind one IP can block it.
 
 Failed signups have their own counter: 30 per IP and per hour (`maxFailedSignupsPerIp`), then the IP is blocked 1 hour. A signup form often tells whether an email already has an account ("The email has already been taken"): without this counter, a bot could test emails one after the other for free. 30 leaves room for the typos of a whole office. A neutral message in your app ("check your inbox") is the real fix, the counter keeps it from running at scale. With the browser client, `maxSignupsPerDevice` (with `deviceWindowDuration`) also limits signups per device. Off by default, like `maxAttemptsPerDevice`: the device id (`fsid`) is computed from browser signals, so devices of the same model share it and a third party could block them all, while a bot can change its own at will.
 
@@ -143,6 +143,8 @@ Failed signups have their own counter: 30 per IP and per hour (`maxFailedSignups
 ```ts
 email: vine.string().email().notDisposable()
 ```
+
+The rule always refuses, also in `count` mode: it belongs to your validator, not to the middleware.
 
 Subdomains of listed domains are caught (`x.mailinator.com`). Add domains of your own with `sentinel.disposableEmails.add('example.com')` (`import sentinel from '@maximemrf/adonisjs-sentinel/services/main'`).
 
@@ -379,11 +381,12 @@ In `count` mode, matches are logged (`[Sentinel] COUNT login E_TOO_MANY_ATTEMPTS
 ```ts
 // start/events.ts
 import emitter from '@adonisjs/core/services/emitter'
+import logger from '@adonisjs/core/services/logger'
 
 emitter.on('limit:exceeded', ({ key, dryRun }) => {
   // Sentinel keys start with sentinel:<mode>:<rule>, like sentinel:block:login:ip:…
   if (!dryRun) {
-    // a real 429
+    logger.warn({ key }, 'a real 429')
   }
 })
 ```
@@ -480,6 +483,8 @@ Every decision is logged with the pino logger of AdonisJS (`ctx.logger`, so with
 | `info`  | `match`   | A rule matched in `count` mode (`would have blocked`)      |
 | `debug` | `attempt` | Every login or signup attempt, with its outcome and weight |
 
+Misconfigurations and outages have their own `warn` events: `store_unavailable`, `account_field_missing`, `custom_weight_ignored`, `leaked_passwords_unavailable`, `reload_failed` and `reload_relaxed`.
+
 ```json
 {
   "level": 40,
@@ -525,7 +530,7 @@ To tell a false positive from a bot, `logging.evidence: true` adds the signal va
 ```json
 "evidence": {
   "hasCDP": { "severity": "high", "cdp": true, "note": "also true when DevTools is open" },
-  "hasHighCPUCount": { "severity": "high", "cpuCount": 96 },
+  "hasHighCPUCount": { "severity": "medium", "cpuCount": 96 },
   "userAgentMismatch": { "severity": "high", "token": "Mozilla/5.0 …", "header": "python-requests/2.32" },
   "hasUTCTimezone": { "severity": "medium", "timezone": "UTC" }
 }
@@ -569,7 +574,7 @@ node ace sentinel:reset-limits --account jane@example.com # only with login.maxA
 node ace sentinel:reset-limits --fsid 8f3c… # a device, the fsid of the logs
 ```
 
-`--ip` alone does not know which accounts already failed from that IP: until the window ends, they do not count again in `maxAccountsPerIp`. Pass `--account` too to clear one.
+**An account blocked from that IP stays blocked with `--ip` alone** (the most common block: 5 wrong passwords on one account). Pass `--account` too: the command cannot list the accounts, their keys are hashed.
 
 Only the counters of Sentinel are deleted, never the other limits of your store. By default, an account is only counted per IP: `--account` then needs `--ip`, and fails alone. The command says how many counters it cleared, and warns when it found none. With the `memory` store, the counters live in the server process: the command cannot reach them, restart the server instead.
 

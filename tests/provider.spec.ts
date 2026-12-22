@@ -196,6 +196,7 @@ test.group('Provider', () => {
     const byIp = await ace.create(SentinelResetLimits, ['--ip', '203.0.113.7'])
     await byIp.exec()
     byIp.assertSucceeded()
+    byIp.assertLogMatches(/stays blocked: add --account/)
     assert.equal(await accounts.remaining(accountsKey), 5)
     assert.equal(await markers.remaining(markerKey), 0)
 

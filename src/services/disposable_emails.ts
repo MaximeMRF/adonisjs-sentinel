@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { domainToASCII } from 'node:url'
 
 /**
  * Snapshot of github.com/disposable-email-domains/disposable-email-domains
@@ -66,7 +67,9 @@ export class DisposableEmails {
     if (domain.length > MAX_DOMAIN + 1) {
       return null
     }
-    const labels = domain.toLowerCase().replace(/\.$/, '').split('.')
+    // `ⓜailinator.com` is delivered to mailinator.com. Empty when it is invalid
+    const ascii = domainToASCII(domain) || domain
+    const labels = ascii.toLowerCase().replace(/\.$/, '').split('.')
 
     for (let i = 0; i < labels.length - 1; i++) {
       const candidate = labels.slice(i).join('.')

@@ -138,6 +138,11 @@ export default class SentinelResetLimits extends BaseCommand {
         'The memory store lives in the process of the server: this command runs in another one and cannot clear it. Restart the server, or use the Redis or database store'
       )
     }
+    if (this.ip && !account) {
+      this.logger.info(
+        'An account blocked from this IP stays blocked: add --account <account> to unblock it'
+      )
+    }
     if (deleted === 0) {
       this.logger.warning(`No Sentinel counter found for ${target}: nothing to clear`)
       return

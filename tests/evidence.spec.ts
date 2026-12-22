@@ -131,3 +131,18 @@ test.group('Evidence', () => {
     }
   })
 })
+
+test('a forged object in a list is cut too', ({ assert }) => {
+  const payload = {
+    time: Date.now(),
+    nonce: 'a'.repeat(32),
+    agents: [],
+    signals: browserSignals((s) => {
+      s.locale.languages.languages = [{ [`k${'x'.repeat(9000)}`]: 'y'.repeat(200_000) }] as any
+    }),
+  }
+  const detections = {
+    hasMismatchLanguages: { detected: true, severity: 'low' },
+  } as any
+  assert.isBelow(JSON.stringify(collectEvidence(payload, detections)).length, 1000)
+})

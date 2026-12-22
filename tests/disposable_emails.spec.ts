@@ -60,6 +60,14 @@ test.group('Disposable emails', () => {
     assert.equal(list.domainOf(`x@${longest}.`), 'mailinator.com')
   })
 
+  test('catches the Unicode spellings of a listed domain', ({ assert }) => {
+    const list = createList()
+    assert.equal(list.domainOf('a@ⓜailinator.com'), 'mailinator.com')
+    assert.equal(list.domainOf('a@mailina\u00ADtor.com'), 'mailinator.com')
+    assert.isNull(list.domainOf('a@bücher.example'))
+    assert.isNull(list.domainOf('a@not a domain.com'))
+  })
+
   test('accepts domains of your own', ({ assert }) => {
     const list = createList()
     list.add('Competitor-Trash.io')

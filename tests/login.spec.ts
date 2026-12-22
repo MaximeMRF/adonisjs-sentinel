@@ -357,17 +357,42 @@ test.group('Login | Account sent twice', () => {
     assert.equal(checked, 5)
   })
 
-  test('a number and other spellings are the same account', async ({ assert }) => {
+  test('a number and its text are the same account', async ({ assert }) => {
     const phone = await reached(createSentinel(), (i) =>
       createContext({ body: { email: i % 2 ? 33612345678 : '33612345678' } })
     )
     assert.equal(phone, 5)
 
-    const spellings = ['jane@x.com', 'JANÉ@x.com', 'jàne@x.com', 'ja\u200Bne@x.com', ' jane@x.com']
+    const spellings = ['jane@x.com', 'JANE@x.com', ' Jane@x.com ']
     const jane = await reached(createSentinel(), (i) =>
       createContext({ body: { email: spellings[i % spellings.length] } })
     )
     assert.equal(jane, 5)
+  })
+
+  test('a lookalike account does not wipe the failures of the victim', async ({ assert }) => {
+    for (const lookalike of ['Jane@x.com', 'jané@x.com']) {
+      const sentinel = createSentinel()
+      let checked = 0
+      for (let i = 0; i < 20; i++) {
+        const isMine = i % 4 === 3
+        await login(sentinel, {
+          email: isMine ? lookalike : 'jane@x.com',
+          status: isMine ? 200 : 400,
+        })
+          .run()
+          .then(() => !isMine && checked++)
+          .catch(() => {})
+      }
+      assert.isAtMost(checked, 5)
+    }
+  })
+
+  test('a huge account does not freeze the server', async ({ assert }) => {
+    const start = performance.now()
+    await login(createSentinel(), { email: `a${'\u0301\u0316'.repeat(200_000)}` }).run()
+    // 30 seconds with a Unicode normalization
+    assert.isBelow(performance.now() - start, 1000)
   })
 
   test('a blocked account sent with random ones costs the IP', async ({ assert }) => {
@@ -474,6 +499,18 @@ test.group('Login | Accounts per IP', () => {
       },
     })
   }
+
+  test('a refused new account leaves no key in the store', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    for (let i = 0; i < 3; i++) {
+      await login(sentinel, { email: `user${i}@example.com` }).run()
+    }
+    await assert.rejects(() => login(sentinel, { email: 'new@example.com' }).run())
+    const options = sentinel.loginLimits('accountAndIp')!
+    const key = ['account-ip', sentinel.keyPart('new@example.com'), '203.0.113.7']
+    const limiter = sentinel.limiter(options) as any
+    assert.isNull(await limiter.get(sentinel.limiterKey('login', 'block', ...key)))
+  })
 
   test('blocks an IP after failed logins on 3 different accounts, before the controller', async ({
     assert,
