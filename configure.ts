@@ -53,4 +53,7 @@ export async function configure(command: ConfigureCommand) {
   command.logger.log(
     `  - Sentinel starts in count mode: it only logs. Set SENTINEL_MODE=block once the COUNT lines show no false positives`
   )
+  command.logger.log(
+    `  - Keep SENTINEL_MODE=count in .env.test, or a test suite that logs in often gets blocked`
+  )
 }

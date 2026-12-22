@@ -541,10 +541,58 @@ test.group('Provider', () => {
       lines.map(([fields]) => fields),
       [
         { sentinel: { event: 'reload_failed', reason: 'ECONNREFUSED' } },
-        { sentinel: { event: 'reload_failed', reason: "mode must be 'block' or 'count'" } },
+        {
+          sentinel: {
+            event: 'reload_failed',
+            reason: `mode must be 'block' or 'count', not "Block"`,
+          },
+        },
       ]
     )
     assert.notInclude(lines.flat().map(String).join(), 's3cret')
+  })
+
+  test('a reload from block to count is logged', async ({ assert }) => {
+    const warnings: any[] = []
+    const logger = { warn: (fields: any) => warnings.push(fields.sentinel) }
+    const sentinel = new Sentinel(
+      defineConfig({ mode: 'block', signup: { mode: 'count' } }),
+      { use: () => ({}) as never },
+      logger as never
+    )
+    await sentinel.reload({ mode: 'block', signup: { mode: 'count' } })
+    assert.lengthOf(warnings, 0)
+
+    await sentinel.reload({ mode: undefined, login: { mode: 'block' } })
+    assert.deepEqual(warnings, [
+      { event: 'reload_relaxed', rules: ['fingerprint', 'beacon', 'leakedPasswords'] },
+    ])
+  })
+
+  test('a config provider that returns nothing is refused, not replaced by the defaults', async ({
+    assert,
+    fs,
+  }) => {
+    let config: SentinelConfigInput | undefined = { mode: 'block' }
+    const app = await createApp(
+      fs.baseUrl,
+      configProvider.create(async () => config as any)
+    )
+    const sentinel = await app.container.make('sentinel')
+    config = undefined
+    await assert.rejects(() => sentinel.reload(), /returned no config/)
+    assert.equal(sentinel.config.mode, 'block')
+  })
+
+  test('sentinel:reset-limits refuses an invalid IP', async ({ assert, fs }) => {
+    const app = await createApp(fs.baseUrl)
+    const ace = await app.container.make('ace')
+    ace.ui.switchMode('raw')
+    const command = await ace.create(SentinelResetLimits, ['--ip', 'jane@example.com'])
+    await command.exec()
+    command.assertFailed()
+    command.assertLogMatches(/is not an IP address/)
+    assert.equal(command.exitCode, 1)
   })
 
   test('a source that never answers does not block the next reloads', async ({ assert }) => {

@@ -43,6 +43,55 @@ test.group('defineConfig', () => {
     assert.isFalse(defineConfig({ login: { maxAttemptsPerIp: false } }).login.maxAttemptsPerIp)
   })
 
+  test('refuses an unknown option and lists the known ones', ({ assert }) => {
+    const config = { login: { maxAttempsPerIp: 3 } } as any
+    assert.throws(
+      () => defineConfig(config),
+      /unknown option login\.maxAttempsPerIp\. Known options: .*maxAttemptsPerIp/
+    )
+    assert.throws(() => defineConfig({ signUp: {} } as any), /unknown option signUp/)
+  })
+
+  test('accepts every documented option, and its own result', ({ assert }) => {
+    const config = defineConfig({
+      mode: 'block',
+      limiterStore: 'redis',
+      skip: () => false,
+      login: { mode: 'count', isSuccessful: () => true },
+      signup: { mode: 'count', isSuccessful: () => true },
+      fingerprint: { mode: 'count' },
+      beacon: { mode: 'count' },
+      leakedPasswords: { mode: 'count', check: () => 0 },
+      logging: { hashKey: 'key' },
+      weights: { custom: () => 1 },
+    })
+    assert.deepEqual(defineConfig(config), config)
+  })
+
+  test('an undefined option gets its default', ({ assert }) => {
+    const config = defineConfig({
+      mode: undefined,
+      login: { rateLimit: undefined, accountField: undefined, maxAttemptsPerIp: undefined },
+    })
+    assert.deepEqual(config, defineConfig())
+  })
+
+  test('refuses values that would turn a check off without a word', ({ assert }) => {
+    const wrong: [any, RegExp][] = [
+      [{ mode: null }, /mode must be/],
+      [{ login: { rateLimit: null } }, /login\.rateLimit must be true or false/],
+      [{ fingerprint: { enabled: 'false' } }, /fingerprint\.enabled/],
+      [{ login: { accountField: '' } }, /login\.accountField/],
+      [{ signup: { emailField: null } }, /signup\.emailField/],
+      [{ fingerprint: { maxAgeMs: Number.NaN } }, /fingerprint\.maxAgeMs/],
+      [{ skip: true }, /skip must be a function/],
+      [{ login: { isSuccessful: 'x' } }, /login\.isSuccessful must be a function/],
+    ]
+    for (const [config, message] of wrong) {
+      assert.throws(() => defineConfig(config), message)
+    }
+  })
+
   test('merges partial sections with the defaults', ({ assert }) => {
     const config = defineConfig({ login: { maxAttemptsPerIp: 80 } })
 

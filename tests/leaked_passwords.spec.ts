@@ -308,7 +308,7 @@ test.group('Leaked passwords | config', () => {
     assert.throws(define({ baseUrl: 'https://x.test/?key=1' }), /leakedPasswords\.baseUrl/)
     assert.throws(define({ timeoutMs: 60_001 }), /leakedPasswords\.timeoutMs/)
     assert.throws(define({ passwordField: '' }), /leakedPasswords\.passwordField/)
-    assert.throws(define({ passwordField: undefined }), /leakedPasswords\.passwordField/)
+    assert.throws(define({ passwordField: null as any }), /leakedPasswords\.passwordField/)
     assert.throws(define({ check: 'x' as any }), /leakedPasswords\.check/)
     assert.doesNotThrow(define({ baseUrl: 'http://mirror.internal:8080/hibp' }))
   })

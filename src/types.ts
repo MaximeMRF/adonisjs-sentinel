@@ -36,10 +36,18 @@ export interface SentinelConfig {
    * configured `trustProxy`.
    */
   skip?: (ctx: HttpContext) => boolean | Promise<boolean>
+  /**
+   * Failed logins, counted before the password is hashed: per IP, per account,
+   * per device. A successful login gives its points back.
+   */
   login: {
     /** Overrides the global mode. */
     mode?: SentinelMode
-    /** Request field holding the account identifier. @default 'email' */
+    /**
+     * Request field holding the account identifier: set it when your form uses
+     * another one (`username`, `user.email`), or failed logins are only counted
+     * per IP. @default 'email'
+     */
     accountField: string
     /**
      * Turns the IP and account counters off, to keep your own rate limiting
@@ -86,6 +94,9 @@ export interface SentinelConfig {
      */
     isSuccessful?: (ctx: HttpContext) => boolean | Promise<boolean>
   }
+  /**
+   * Signups per IP and per device, disposable emails, email enumeration.
+   */
   signup: {
     /** Overrides the global mode. */
     mode?: SentinelMode
@@ -123,6 +134,9 @@ export interface SentinelConfig {
      */
     isSuccessful?: (ctx: HttpContext) => boolean | Promise<boolean>
   }
+  /**
+   * Browser check, with the client `@maximemrf/adonisjs-sentinel/client`.
+   */
   fingerprint: {
     /** Overrides the global mode. */
     mode?: SentinelMode
@@ -276,17 +290,14 @@ export interface SentinelConfig {
   }
 }
 
+type RootOption = 'mode' | 'limiterStore' | 'skip'
+
 /**
  * What users write in `config/sentinel.ts`: every option is optional.
  */
-export type SentinelConfigInput = {
-  mode?: SentinelMode
-  limiterStore?: string
-  skip?: SentinelConfig['skip']
-} & {
-  [Section in Exclude<keyof SentinelConfig, 'mode' | 'limiterStore' | 'skip'>]?: Partial<
-    SentinelConfig[Section]
-  >
+export type SentinelConfigInput = Partial<Pick<SentinelConfig, RootOption>> & {
+  // Mapped over `keyof Omit`, the editor shows the documentation of each section
+  [Section in keyof Omit<SentinelConfig, RootOption>]?: Partial<SentinelConfig[Section]>
 }
 
 export interface SentinelMatch {

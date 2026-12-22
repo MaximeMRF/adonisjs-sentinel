@@ -205,3 +205,39 @@ test.group('Signup', () => {
     assert.equal(error.message, 'Too many signups from this device')
   })
 })
+
+test.group('Signup | Retries and hidden fields', () => {
+  test('retries refused by the failed counter do not fill the signups one', async ({ assert }) => {
+    const sentinel = createSentinel({ signup: { maxSignupsPerIp: 5, maxFailedSignupsPerIp: 2 } })
+    for (let i = 0; i < 2; i++) {
+      await signup(sentinel, `a${i}@gmail.com`, undefined, { status: 422 }).run()
+    }
+    for (let i = 0; i < 10; i++) {
+      const error = await signup(sentinel, `b${i}@gmail.com`)
+        .run()
+        .catch((e) => e)
+      assert.instanceOf(error, E_TOO_MANY_ATTEMPTS)
+      assert.equal(error.message, 'Too many failed signups from this IP address')
+    }
+  })
+
+  test('a disposable email cannot hide behind a literal key or the query string', async ({
+    assert,
+  }) => {
+    const sentinel = createSentinel({ signup: { emailField: 'user.email' } })
+    const nested = createContext({
+      body: { 'user.email': 'a@gmail.com', 'user': { email: 'a@yopmail.com' } },
+    })
+    assert.instanceOf(
+      await run(protect(sentinel, 'signup'), nested).catch((e) => e),
+      E_DISPOSABLE_EMAIL
+    )
+
+    const query = createContext({ body: { email: 'a@yopmail.com' } })
+    query.request.updateQs({ email: 'a@gmail.com' })
+    assert.instanceOf(
+      await run(protect(createSentinel(), 'signup'), query).catch((e) => e),
+      E_DISPOSABLE_EMAIL
+    )
+  })
+})

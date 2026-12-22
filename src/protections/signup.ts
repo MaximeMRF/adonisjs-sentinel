@@ -1,6 +1,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
-import { E_DISPOSABLE_EMAIL, E_LEAKED_PASSWORD } from '../errors.js'
+import { E_DISPOSABLE_EMAIL, E_LEAKED_PASSWORD, E_TOO_MANY_ATTEMPTS } from '../errors.js'
+import { fieldValues } from '../request_fields.js'
 import type { Counter, Sentinel, SignupCounter } from '../sentinel.js'
 
 interface SignupCounterEntry extends Counter {
@@ -17,7 +18,8 @@ export async function protectSignup(sentinel: Sentinel, ctx: HttpContext, next: 
   const config = sentinel.config.signup
   const mode = sentinel.modeFor('signup')
 
-  const domain = sentinel.disposableEmails.domainOf(ctx.request.input(config.emailField))
+  const emails = fieldValues(ctx, config.emailField)
+  const domain = emails.map((email) => sentinel.disposableEmails.domainOf(email)).find(Boolean)
   if (domain && config.blockDisposableEmails) {
     sentinel.enforce(ctx, 'signup', new E_DISPOSABLE_EMAIL(), { domain })
   }
@@ -81,27 +83,42 @@ export async function protectSignup(sentinel: Sentinel, ctx: HttpContext, next: 
       ? sentinel.config.weights.disposableEmail
       : 1
   )
-  const giveBack = async (counts: SignupCounterEntry['counts']) => {
-    for (const counter of counters) {
-      if (counter.counts === counts) {
-        await sentinel.afterResponse(() =>
-          sentinel.limiter(counter.options).decrement(counter.key, sentinel.amount(counter, weight))
-        )
-      }
+  const refund = async (entries: SignupCounterEntry[]) => {
+    for (const counter of entries) {
+      await sentinel.afterResponse(() =>
+        sentinel.limiter(counter.options).decrement(counter.key, sentinel.amount(counter, weight))
+      )
     }
   }
+  const giveBack = (counts: SignupCounterEntry['counts']) =>
+    refund(counters.filter((counter) => counter.counts === counts))
 
   let withinLimits = true
-  for (const counter of counters) {
-    const allowed = await sentinel.consume(ctx, 'signup', counter, sentinel.amount(counter, weight))
-    withinLimits &&= allowed
+  const reserved: SignupCounterEntry[] = []
+  try {
+    for (const counter of counters) {
+      const amount = sentinel.amount(counter, weight)
+      const allowed = await sentinel.consume(ctx, 'signup', counter, amount)
+      reserved.push(counter)
+      withinLimits &&= allowed
+    }
+  } catch (error) {
+    // Nothing was created: a client that keeps retrying while one counter
+    // blocks it must not fill the others and stay blocked longer
+    if (error instanceof E_TOO_MANY_ATTEMPTS) {
+      await refund(reserved)
+    }
+    throw error
   }
 
   // After the counters, so a flood does not turn into calls to the API, in
   // count mode either
   if (withinLimits) {
-    const { passwordField } = sentinel.config.leakedPasswords
-    if (await sentinel.leakedPasswords.isLeaked(ctx.request.input(passwordField))) {
+    const passwords = fieldValues(ctx, sentinel.config.leakedPasswords.passwordField)
+    const leaked = await Promise.all(
+      passwords.map((password) => sentinel.leakedPasswords.isLeaked(password))
+    )
+    if (leaked.includes(true)) {
       try {
         // No count in the details, they are logged: a high one tells the password
         sentinel.enforce(ctx, 'leakedPasswords', new E_LEAKED_PASSWORD())
@@ -120,7 +137,7 @@ export async function protectSignup(sentinel: Sentinel, ctx: HttpContext, next: 
     success,
     weight,
     counters,
-    account: ctx.request.input(config.emailField),
+    account: emails[0],
   })
   await giveBack(success ? 'failure' : 'success')
 }

@@ -115,6 +115,8 @@ export interface SentinelOptions {
   reloadTimeoutMs?: number
 }
 
+const RULES: SentinelRule[] = ['login', 'signup', 'fingerprint', 'beacon', 'leakedPasswords']
+
 /**
  * Shared state and checks of the Sentinel middleware. Registered as a
  * singleton by the provider.
@@ -135,6 +137,8 @@ export class Sentinel {
   #fallbackManager?: LimiterManager<any>
   #lastStoreWarning = 0
   #lastWeightWarning = 0
+  /** The account field was seen, or its absence was logged. */
+  #accountFieldChecked = false
   #leakedPasswordsWarning = { at: 0 }
   #reloadTimeoutMs: number
   /** Tokens sent in a form field, see `takeFormToken`. */
@@ -213,7 +217,7 @@ export class Sentinel {
     const known = this.limiterManager.config?.stores
     if (limiterStore !== undefined && known && !Object.hasOwn(known, limiterStore)) {
       throw new RuntimeException(
-        `[Sentinel] limiterStore "${limiterStore}" is not a store of config/limiter.ts`
+        `[Sentinel] limiterStore "${limiterStore}" is not a store of config/limiter.ts. Known stores: ${Object.keys(known).join(', ')}`
       )
     }
   }
@@ -252,9 +256,19 @@ export class Sentinel {
     this.#assertStore(next)
     const nextLogKey = this.#logKeyResolver ? this.#logKeyResolver(next) : this.logKey
     const nextLeakedPasswords = this.#createLeakedPasswords(next)
+    const relaxed = RULES.filter(
+      (rule) => this.modeFor(rule) === 'block' && (next[rule].mode ?? next.mode) === 'count'
+    )
     this.#config = next
     this.#leakedPasswords = nextLeakedPasswords
     this.logKey = nextLogKey
+    if (relaxed.length > 0) {
+      // On purpose or not: a source missing its `mode` gives the default, 'count'
+      this.logger.warn(
+        { sentinel: { event: 'reload_relaxed', rules: relaxed } },
+        `[Sentinel] reload() switched ${relaxed.join(', ')} from 'block' to 'count': nothing is blocked there anymore`
+      )
+    }
     return next
   }
 
@@ -472,10 +486,39 @@ export class Sentinel {
       return
     }
     this.#lastStoreWarning = now
+    const reason = failureReason(error)
+    // Not the error: it holds the command or the SQL, so our keys (an IP, a
+    // hashed account)
+    const detail = String((error as Error | undefined)?.message ?? '')
+      .replaceAll(/sentinel:[^\s'"`,)]+/g, 'sentinel:…')
+      .slice(0, 500)
     this.logger.warn(
-      { sentinel: { event: 'store_unavailable' }, err: error },
-      '[Sentinel] the limiter store failed, counting in memory until it answers again (counters per process)'
+      { sentinel: { event: 'store_unavailable', reason, detail } },
+      `[Sentinel] the limiter store failed (${reason}), counting in memory until it answers again (counters per process)`
     )
+  }
+
+  /**
+   * Logs, once per process, a login form that does not use the field of the
+   * config (`username`...): its account counters would never count, without
+   * a word.
+   */
+  checkAccountField(ctx: HttpContext, account: string | undefined) {
+    const { accountField, rateLimit } = this.config.login
+    if (this.#accountFieldChecked || !rateLimit) {
+      return
+    }
+    if (account === undefined) {
+      // A request without any input (a probe, an empty body) tells nothing
+      if (Object.keys(ctx.request.all()).length === 0) {
+        return
+      }
+      this.logger.warn(
+        { sentinel: { event: 'account_field_missing', field: accountField } },
+        `[Sentinel] a login came without "${accountField}", so it is not counted per account. If your form names it otherwise, set login.accountField`
+      )
+    }
+    this.#accountFieldChecked = true
   }
 
   /**

@@ -9,14 +9,14 @@ router.post('/signup', [NewAccountController, 'store']).use(middleware.sentinel(
 
 Your controllers do not change, and there is no API key, no captcha and, by default, no data sent to a third party. The only network call is the opt-in check of [leaked passwords](#leaked-passwords-opt-in).
 
-| What hits your app                                       | What Sentinel does                                                                          |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| A script tries passwords on a login                      | Refused after 5 failures, before the password is hashed: your CPU stays free for your users |
-| A bot drives a browser (Puppeteer, Playwright, Selenium) | Detected on the server by the [browser check](#browser-client-opt-in) (opt-in)              |
-| Signups with throwaway emails                            | Rejected, thanks to a bundled list of ~10,000 domains                                       |
-| Signups with a password known from data breaches         | Refused, with [Pwned Passwords](#leaked-passwords-opt-in) (opt-in)                          |
-| One machine creates accounts in bulk                     | Signups limited per IP                                                                      |
-| A bot looks for registered emails                        | Failed signups limited per IP                                                               |
+| What hits your app                                       | What Sentinel does                                                                                       |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| A script tries passwords on a login                      | Refused after 5 failures (in `block`), before the password is hashed: your CPU stays free for your users |
+| A bot drives a browser (Puppeteer, Playwright, Selenium) | Detected on the server by the [browser check](#browser-client-opt-in) (opt-in)                           |
+| Signups with throwaway emails                            | Rejected, thanks to a bundled list of ~10,000 domains                                                    |
+| Signups with a password known from data breaches         | Refused, with [Pwned Passwords](#leaked-passwords-opt-in) (opt-in)                                       |
+| One machine creates accounts in bulk                     | Signups limited per IP                                                                                   |
+| A bot looks for registered emails                        | Failed signups limited per IP                                                                            |
 
 **Bots run out of attempts first.** A rate limiter counts requests, it does not know who sends them. With the browser check on, Sentinel does: once login is in `block`, a human gets 5 tries, a detected bot gets one. See [weights](#weights).
 
@@ -37,6 +37,7 @@ Requires Node.js 24 or later, AdonisJS 7 and `@adonisjs/limiter` 3.1 or later.
 Sentinel stores its counters with [@adonisjs/limiter](https://docs.adonisjs.com/guides/security/rate-limiting). Pick Redis when you have it, or the database:
 
 ```sh
+node ace add @adonisjs/redis # Redis store only, before the limiter
 node ace add @adonisjs/limiter
 node ace migration:run # database store only: creates the rate_limits table
 node ace add @maximemrf/adonisjs-sentinel
@@ -44,7 +45,7 @@ node ace add @maximemrf/adonisjs-sentinel
 
 Without the migration, the database store fails on every request and Sentinel [counts in memory](#failure-modes). The `memory` store keeps its counters in one process: they are lost on restart and not shared between replicas or cluster workers. Use it for development and tests only.
 
-This publishes `config/sentinel.ts`, registers the provider, the `sentinel:reset-limits` command and the `sentinel` named middleware.
+This publishes `config/sentinel.ts`, registers the provider, the `sentinel:reset-limits` command and the `sentinel` named middleware. It also adds `SENTINEL_MODE=count` to `.env`: Sentinel only logs until you set `block`.
 
 ## Usage
 
@@ -57,7 +58,9 @@ router.post('/signup', [NewAccountController, 'store']).use(middleware.sentinel(
 router.post('/forgot-password', [PasswordsController, 'store']).use(middleware.sentinel())
 ```
 
-That's it. No change in your controllers or views. The argument is type checked: `middleware.sentinel('logn')` does not compile.
+That's it. No change in your controllers or views. **Your login field is not `email`?** Set `login.accountField` (`'username'`, `'user.email'`...), or failed logins are only counted per IP. The argument is type checked: `middleware.sentinel('logn')` does not compile.
+
+**Try it:** fail 6 logins with the same email. The 6th one logs `[Sentinel] COUNT login E_TOO_MANY_ATTEMPTS (would have blocked)`. With `SENTINEL_MODE=block` in `.env` and a restart, it gets a `429` instead. In the tests of your app, keep `SENTINEL_MODE=count` (`.env.test`), or a suite that logs in often gets blocked.
 
 ### Login
 
@@ -73,9 +76,13 @@ Points are reserved before the controller runs (except for `maxAccountsPerIp`). 
 
 The IP counter covers every account together, so it stays high: behind a mobile CGNAT, an office NAT or a VPN, hundreds of users share one IPv4, and their failures would block a good password (the points are reserved before the controller checks it). It slows down one IP trying many accounts. An attempt refused by another counter checks no password, so it costs the IP nothing: an app retrying an old password for Jane does not end up blocking her whole office. IPv6 is counted per `/64`, one subscriber.
 
+**The points of the logins in progress count too.** More than 50 logins at the very same moment behind one IP (a whole school at 8:00) can reach `maxAttemptsPerIp` without a single failure, and the IP is then blocked like after 50 failures. If that can happen to you, raise it.
+
 The account counter is scoped to the IP: someone typing wrong passwords for `jane@example.com` from another IP blocks themselves, not Jane. People sharing her IP (same office, same CGNAT) can still block her there, until the block expires.
 
 The overall account counter (`maxAttemptsPerAccount`) slows down attacks spread over many IPs, but it is off by default: reaching it blocks the owner too, from every IP, and a login of the owner does not reset it. Anyone with enough IPs could then keep an account locked. Turn it on with a high value (`maxAttemptsPerAccount: 50`) only if you accept that trade-off.
+
+An account is the text of the field, trimmed and in lower case. If your app treats `j.doe@gmail.com` and `jdoe@gmail.com` as one account (`normalizeEmail()`), each spelling has its own counter: only the counter per IP limits them together.
 
 `false` turns a counter off. Already rate limiting your login yourself? `login: { rateLimit: false }` keeps only the device counter of the browser client, when `maxAttemptsPerDevice` is set.
 
@@ -107,7 +114,7 @@ Do not test `ctx.auth.use('web').user` instead: with `silent_auth`, it is also s
 
 #### Accounts per IP (experimental)
 
-`maxAccountsPerIp` limits the different accounts failing from one IP: a person gets 1 or 2 accounts wrong, a credential stuffing bot tries a new one at every attempt. It is off by default, and may change in a later version:
+`maxAccountsPerIp` limits the different accounts failing from one IP: a person gets 1 or 2 accounts wrong, a credential stuffing bot tries a new one at every attempt. It is off by default, and may change in a later version. Leave it off unless your logs show many different accounts failing from one IP:
 
 ```ts
 login: { maxAccountsPerIp: 5 }, // per 15 min, then blocked 15 min
@@ -119,11 +126,11 @@ An account counts once per window however many times it fails, a successful logi
 
 Know its other limits before you turn it on in `block`:
 
-- **Many people logging in at once.** A waiting login holds its point of `maxAttemptsPerIp`: when more logins than that limit (50) are in progress behind one IP, the IP is blocked, even if they would all succeed.
+- **Many people logging in at once.** A waiting login holds its point of `maxAttemptsPerIp`, so the logins in progress pile up, and [reach that limit](#login) much sooner than without this option: 200 good logins in 3 seconds are enough.
 - **Slow logins.** Each one keeps the others waiting. With a password API that does not answer and `isLeaked()` at login, most logins of a busy shared IP are refused.
 - **Errors of your app.** A login ending in a `500` counts as a failed account: 5 of them block the IP.
 - **Load on the store.** A login sends about 3 times more commands to Redis, and more while it waits.
-- **Rare overshoot.** The places expire after 60 seconds: a burst at that very moment can check twice as many accounts.
+- **Rare overshoot.** The places expire after 60 seconds: a burst at that very moment can check twice as many accounts. An attacker who owns accounts on your app can also gain a few tries, by failing on them at the end of a window and logging in during the next one.
 
 ### Signup
 
@@ -264,11 +271,11 @@ export default defineConfig({
 })
 ```
 
-Durations are read like in `@adonisjs/limiter`: seconds, or an expression such as `'15 mins'`, `'1 hour'` or `'1h'`. They are checked when the app boots: a typo such as `'30 minz'` stops the boot instead of failing the first request on that route.
+Durations are read like in `@adonisjs/limiter`: seconds, or an expression such as `'15 mins'`, `'1 hour'` or `'1h'`. They are checked when the app boots: a typo such as `'30 minz'` stops the boot instead of failing the first request on that route. So do an unknown option, a wrong mode and an invalid limit.
 
 ### Reloading the config without a restart
 
-`config/sentinel.ts` may export a `configProvider` instead of a plain config, so the values can come from a config server, a database or any source resolved at boot:
+`config/sentinel.ts` may export a `configProvider` instead of a plain config, so the values can come from a config server, a database or any source resolved at boot. An option left `undefined` gets its default, and the default `mode` is `count`: make sure your source has it.
 
 ```ts
 // config/sentinel.ts
@@ -300,6 +307,7 @@ A few things to know:
 - **Boot needs the source.** The `configProvider` runs at boot: if your config server is down, the app does not start. Catch the error in the provider and return a fallback config if that is not what you want.
 - **One process, one config.** With several instances (pods, PM2 cluster), each one must call `reload()`, for example on a Redis pub/sub message. Until they all have, they may apply different limits.
 - **A failure is thrown and logged** (`warn`, event `reload_failed`), and the previous config stays. The log only names an error of your source (`ECONNREFUSED`...), whose message could hold a token: catch what `reload()` throws to get it whole. A source that does not answer within 10 seconds is a failure.
+- **Going from `block` to `count` is logged** (`warn`, event `reload_relaxed`): a source that lost its `mode` would otherwise turn the protection off without a word.
 - Calls run one after the other, so the last call wins.
 
 ### Behind a proxy or a load balancer
@@ -334,10 +342,16 @@ The limits per IP suit a small or medium app. Behind one IPv4 there may be an of
 `skip` leaves a request alone: no browser check, no counter, no log. For your monitoring, the end-to-end tests of your app, or a known NAT:
 
 ```ts
-skip: (ctx) =>
-  ctx.request.header('x-monitoring') === env.get('MONITORING_SECRET') ||
-  ctx.request.ip() === '198.51.100.10', // the office, behind a configured trustProxy
+skip: (ctx) => {
+  const secret = env.get('MONITORING_SECRET')
+  return (
+    (!!secret && ctx.request.header('x-monitoring') === secret) ||
+    ctx.request.ip() === '198.51.100.10' // the office, behind a configured trustProxy
+  )
+},
 ```
+
+Declare `MONITORING_SECRET` in `start/env.ts`, and keep the check on `secret`: without it, a missing variable equals a missing header, and every request is skipped.
 
 It is asked once per request, may be async, and `ctx.sentinel.skipped` tells it went through. **It opens the route to whatever it accepts**: only trust what a client cannot forge. A `User-Agent` or a header without a secret is sent by any bot, and `ctx.request.ip()` comes from `X-Forwarded-For` when `trustProxy` trusts every hop. If the hook throws, the error is not caught: the request fails instead of going through unprotected.
 
@@ -357,8 +371,6 @@ In `count` mode, matches are logged (`[Sentinel] COUNT login E_TOO_MANY_ATTEMPTS
 3. Fix the false positives: raise a limit, set a counter to `false`, add a detection rule to `fingerprint.ignoreRules`, or `skip` a request you can identify safely.
 4. Switch one rule at a time, login and signup first, the browser check last: `login: { mode: 'block' }`.
 5. Once every rule is in `block` without complaints, set `SENTINEL_MODE=block` and remove the overrides, `fingerprint.mode: 'count'` of the generated config included. To go back, set `count` again and restart.
-
-In the tests of your app, keep `SENTINEL_MODE=count` in `.env.test`, or a suite that logs in often gets blocked.
 
 ### The `limit:exceeded` event
 
@@ -523,7 +535,7 @@ Requests that only match `low` or `medium` rules are then logged too, as `info` 
 
 ## Failure modes
 
-When the limiter store fails (Redis or the database down, a timeout), Sentinel counts in memory until it answers again, like the `insuranceLimiter` of rate-limiter-flexible. Login and signup stay protected, in `block` mode too, instead of answering a `500` or letting everyone through. A `warn` line is logged at most once a minute: `[Sentinel] the limiter store failed, counting in memory until it answers again`. The store is tried again on every request.
+When the limiter store fails (Redis or the database down, a timeout), Sentinel counts in memory until it answers again, like the `insuranceLimiter` of rate-limiter-flexible. Login and signup stay protected, in `block` mode too, instead of answering a `500` or letting everyone through. A `warn` line is logged at most once a minute (event `store_unavailable`): `[Sentinel] the limiter store failed (ECONNREFUSED), counting in memory until it answers again`. The store is tried again on every request.
 
 During the outage:
 
@@ -628,7 +640,7 @@ router.post('/_sentinel', () => {}).use(middleware.sentinel('beacon'))
 sentinel.beacon('/_sentinel')
 ```
 
-The browser check never blocks the beacon, whatever the mode (an error would be flashed to the session of a real visitor): it answers `204` and logs one `info` line, `[Sentinel] BEACON clean`, `flagged hasUTCTimezone`, `bot hasWebdriver hasCDP` or `invalid E_FP_TOKEN_MISSING`, with the page, the `fsid`, the matched rules and their [evidence](#logging) when enabled. The client sends the `XSRF-TOKEN` cookie of AdonisJS as `X-XSRF-TOKEN`. Shield accepts it only with `csrf.enableXsrfCookie: true` in `config/shield.ts`: the Inertia starter kits set it, the hypermedia one does not, and the beacon then fails silently with a `302`. Page views without a beacon come from clients that do not run JavaScript, most scripts and crawlers.
+The browser check never blocks the beacon, whatever the mode (an error would be flashed to the session of a real visitor): it answers `204` and logs one `info` line, `[Sentinel] BEACON clean`, `flagged hasUTCTimezone`, `bot hasWebdriver hasCDP` or `invalid E_FP_TOKEN_MISSING`, with the page, the `fsid`, the matched rules and their [evidence](#logging) when enabled. The client sends the `XSRF-TOKEN` cookie of AdonisJS as `X-XSRF-TOKEN`. Shield accepts it only with `csrf.enableXsrfCookie: true` in `config/shield.ts`: the Inertia starter kits set it, the hypermedia one does not, and the beacon is then refused with a redirect (the browser console shows a warning). Page views without a beacon come from clients that do not run JavaScript, most scripts and crawlers.
 
 The route is public, so it is rate limited per IP (IPv6 per /64): 30 beacons per minute by default, for one per page load. Above the limit, `count` mode logs `[Sentinel] COUNT beacon E_TOO_MANY_ATTEMPTS (would have blocked)` instead of the verdict line, without reading the token, and `block` mode answers a bare `429` with `Retry-After` before reading the token: no decryption, no nonce written, nothing flashed. The rule has its own `mode`, so the beacon can stay in `count` while login is in `block`:
 

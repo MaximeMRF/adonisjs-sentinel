@@ -3,6 +3,7 @@ import type { HttpContext } from '@adonisjs/core/http'
 import type { NextFn } from '@adonisjs/core/types/http'
 import { errors as limiterErrors } from '@adonisjs/limiter'
 import { E_TOO_MANY_ATTEMPTS } from '../errors.js'
+import { fieldValues } from '../request_fields.js'
 import type { Counter, LoginCounter, Sentinel } from '../sentinel.js'
 
 /**
@@ -49,7 +50,17 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
   const config = sentinel.config.login
   const mode = sentinel.modeFor('login')
   const ip = sentinel.ipIdentity(ctx.request.ip())
-  const account = normalizeAccount(ctx.request.input(config.accountField))
+  // More than one when the client sends the field in several places: each one
+  // is counted, the controller may read any of them
+  const accounts = [
+    ...new Set(
+      fieldValues(ctx, config.accountField)
+        .map(normalizeAccount)
+        .filter((value) => value !== undefined)
+    ),
+  ]
+  const account = accounts.at(0)
+  sentinel.checkAccountField(ctx, account)
   const fsid = sentinel.state(ctx).fingerprint?.fsid
 
   const candidates: {
@@ -64,18 +75,18 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
       message: 'Too many login attempts from this IP address',
       details: { limit: 'ip' },
     },
-    {
-      name: 'accountAndIp',
-      parts: account ? ['account-ip', sentinel.keyPart(account), ip] : undefined,
+    ...accounts.map((value) => ({
+      name: 'accountAndIp' as const,
+      parts: ['account-ip', sentinel.keyPart(value), ip],
       message: 'Too many login attempts for this account',
-      details: { limit: 'accountAndIp', account },
-    },
-    {
-      name: 'account',
-      parts: account ? ['account', sentinel.keyPart(account)] : undefined,
+      details: { limit: 'accountAndIp', account: value },
+    })),
+    ...accounts.map((value) => ({
+      name: 'account' as const,
+      parts: ['account', sentinel.keyPart(value)],
       message: 'Too many login attempts for this account',
-      details: { limit: 'account', account },
-    },
+      details: { limit: 'account', account: value },
+    })),
     {
       name: 'device',
       parts: fsid ? ['device', sentinel.keyPart(fsid)] : undefined,
@@ -95,8 +106,9 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
         details,
         // The owner proved their identity from this IP. The overall account
         // counter only gets its points back: one login of the owner must not
-        // wipe an attack spread over many IPs
-        onSuccess: name === 'accountAndIp' ? 'delete' : 'decrement',
+        // wipe an attack spread over many IPs. With several accounts in the
+        // request, nothing tells which one logged in: no counter is wiped
+        onSuccess: name === 'accountAndIp' && accounts.length === 1 ? 'delete' : 'decrement',
       })
     }
   }
@@ -111,7 +123,7 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
    * the window: retrying the same account costs nothing more here.
    */
   const accountsOptions = account ? sentinel.loginLimits('accountsPerIp') : undefined
-  const accounts: AccountsCounter | undefined = accountsOptions
+  const accountsPerIp: AccountsCounter | undefined = accountsOptions
     ? {
         counter: {
           options: accountsOptions,
@@ -121,7 +133,13 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
         },
         marker: {
           options: { requests: 1, duration: config.windowDuration },
-          key: sentinel.limiterKey('login', mode, 'account-seen', ip, sentinel.keyPart(account!)),
+          key: sentinel.limiterKey(
+            'login',
+            mode,
+            'account-seen',
+            ip,
+            sentinel.keyPart(accounts.join('\n'))
+          ),
         },
         slots: {
           options: { requests: accountsOptions.requests, duration: SLOT_DURATION },
@@ -145,8 +163,8 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
       await sentinel.consume(ctx, 'login', counter, points(counter))
       reserved.push(counter)
     }
-    if (accounts) {
-      await takeSlot(sentinel, ctx, accounts)
+    if (accountsPerIp) {
+      await takeSlot(sentinel, ctx, accountsPerIp)
     }
   } catch (error) {
     // Refused before any password was checked: the counters already charged
@@ -173,7 +191,7 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
      * 3. Successful login: give the points back. Failures keep them.
      */
     const success = await sentinel.isSuccessful(ctx, config.isSuccessful)
-    const logged = accounts ? [...counters, accounts.counter] : counters
+    const logged = accountsPerIp ? [...counters, accountsPerIp.counter] : counters
     sentinel.logAttempt(ctx, 'login', { success, weight, counters: logged, account })
     if (success) {
       for (const counter of counters) {
@@ -185,14 +203,14 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
         )
       }
     }
-    if (accounts) {
-      await sentinel.afterResponse(() => settleAccount(sentinel, accounts, success))
+    if (accountsPerIp) {
+      await sentinel.afterResponse(() => settleAccount(sentinel, accountsPerIp, success))
     }
   } finally {
     // After the failure is counted: the next attempt sees one or the other
-    if (accounts?.hasSlot) {
+    if (accountsPerIp?.hasSlot) {
       await sentinel.afterResponse(() =>
-        sentinel.limiter(accounts.slots.options).decrement(accounts.slots.key, 1)
+        sentinel.limiter(accountsPerIp.slots.options).decrement(accountsPerIp.slots.key, 1)
       )
     }
   }

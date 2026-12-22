@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import { BaseCommand, flags } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 import type { LimiterConsumptionOptions } from '@adonisjs/limiter/types'
@@ -36,6 +37,12 @@ export default class SentinelResetLimits extends BaseCommand {
   async run() {
     if (!this.ip && !this.account && !this.fsid) {
       this.logger.error('Pass --ip, --account and/or --fsid')
+      this.exitCode = 1
+      return
+    }
+
+    if (this.ip && !isIP(this.ip.trim())) {
+      this.logger.error(`"${this.ip}" is not an IP address`)
       this.exitCode = 1
       return
     }

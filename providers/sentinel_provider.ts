@@ -43,8 +43,13 @@ export default class SentinelProvider {
    * check runs here, both at boot and on `sentinel.reload()`.
    */
   protected async resolveConfig(raw: unknown): Promise<SentinelConfig> {
-    const resolved = ((await configProvider.resolve(this.app, raw as any)) ?? raw) as
-      SentinelConfigInput | undefined
+    const isProvider = (raw as { type?: unknown } | null)?.type === 'provider'
+    const resolved = (isProvider ? await configProvider.resolve(this.app, raw as any) : raw) as
+      SentinelConfigInput | null | undefined
+    if (isProvider && (typeof resolved !== 'object' || resolved === null)) {
+      // The defaults only observe: they must not replace a config in 'block'
+      throw new Error('[Sentinel] the config provider of config/sentinel.ts returned no config')
+    }
     const config = defineConfig(resolved ?? {})
     if (this.app.inProduction) {
       assertProductionReady(config)

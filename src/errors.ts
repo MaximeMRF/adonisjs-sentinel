@@ -1,6 +1,15 @@
 import { Exception } from '@adonisjs/core/exceptions'
 import type { HttpContext } from '@adonisjs/core/http'
 
+const PASSWORD_NAME = /passw|passphrase|pwd/i
+
+/**
+ * Above it, the input is not flashed at all: no form has that many password
+ * fields, and the session compares every field with every hidden name, so
+ * thousands of them in one request would freeze the server for seconds.
+ */
+const MAX_PASSWORD_FIELDS = 50
+
 /**
  * Base of the Sentinel errors. Answers like the errors of @adonisjs/auth:
  * JSON for API requests, flash message and redirect back for HTML forms.
@@ -52,9 +61,11 @@ export abstract class SentinelException extends Exception {
    * Any other top-level field named after a password (`new_password`,
    * `repeatPassword`, `pwd`) stays out of the session too.
    */
-  #fieldsToHide(ctx: HttpContext) {
-    const names = Object.keys({ ...ctx.request.original(), ...ctx.request.all() })
-    return [...this.#hiddenFields, ...names.filter((name) => /passw|passphrase|pwd/i.test(name))]
+  #flashInput(ctx: HttpContext, session: any) {
+    const names = Object.keys(ctx.request.original()).filter((name) => PASSWORD_NAME.test(name))
+    if (names.length <= MAX_PASSWORD_FIELDS) {
+      session.flashExcept([...this.#hiddenFields, ...names])
+    }
   }
 
   /**
@@ -72,7 +83,7 @@ export abstract class SentinelException extends Exception {
       case null: {
         const session = (ctx as any).session
         if (session) {
-          session.flashExcept(error.#fieldsToHide(ctx))
+          error.#flashInput(ctx, session)
           session.flash('error', message)
           session.flashErrors({ [this.publicCode()!]: message })
           ctx.response.redirect('back', true)

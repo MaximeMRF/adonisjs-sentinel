@@ -5,11 +5,19 @@ minor version may contain breaking changes.
 
 ## Unreleased
 
+**Upgrading from 0.1:** nothing to change if your config is valid. The new options are
+off by default, and `config/sentinel.ts` is not rewritten: copy the ones you want from
+the README. If your config has a `skip` that compares a header with an env variable,
+check that it refuses a missing variable (see "Skipping requests"). Rebuild your
+frontend to get the fix of the browser client.
+
 ### Breaking
 
-- The config is checked more strictly, at boot and on `reload()`: a `mode` other than
-  `'block'` or `'count'`, a limit that is not an integer of 1 or more (or `false`) and
-  an unknown `limiterStore` are errors. `'Block'` used to block nothing, silently.
+- The config is checked more strictly, at boot and on `reload()`. These are now errors:
+  an unknown option (`maxAttempsPerIp`), a `mode` other than `'block'` or `'count'`
+  (`'Block'` used to block nothing, silently), a limit that is not an integer of 1 or
+  more (or `false`), a boolean given as a string, an empty field name, an unknown
+  `limiterStore`. An option set to `undefined` gets its default.
 - `Sentinel#weight()` is now async (`await sentinel.weight(ctx, rule)`), for
   `weights.custom`.
 - New members in exported types: `aiAgent` in `SentinelDetections` and
@@ -24,7 +32,7 @@ minor version may contain breaking changes.
   password change. Uses Pwned Passwords (only 5 characters of the SHA-1 are sent),
   your own mirror (`baseUrl`) or your own source (`check`).
 - `weights.custom`: the app gives its own weight to a login or signup attempt (unusual
-  country...). `Sentinel#weight()` is now async.
+  country...).
 - `login.maxAccountsPerIp` (experimental, off by default): different accounts with a
   failed login from one IP, against credential stuffing (a new account at every
   attempt). In `'block'` mode, logins on new accounts may wait up to 5 seconds for
@@ -47,9 +55,22 @@ minor version may contain breaking changes.
   HTTP on an IP, not `localhost`) or when the media APIs are turned off.
 
 - `sentinel:reset-limits --ip` also clears the failed signups counter.
+- The account and the email are read everywhere the client can write them (query
+  string and body, nested and `"user.email"` key). With `accountField: 'user.email'`,
+  or a controller reading `request.body()`, a bot could show Sentinel another account
+  than the one it attacked, and was only limited per IP.
+- An IP that keeps retrying while its failed signups are blocked no longer fills the
+  signups counter, which blocked it longer.
+- The `skip` example of the README and of the generated config skipped every request
+  when its env variable was missing.
+- A login without the field of `accountField` is logged once (`account_field_missing`):
+  with a `username` form, nothing was counted per account, without a word.
+- `beacon()` warns in the browser console when the route refuses it.
 
 ### Security
 
+- The `warn` line of a failing limiter store no longer holds the error, whose command or
+  SQL contains the keys of the counters (IP, hashed account).
 - A refused HTML form no longer flashes `passwordConfirmation` to the session
   ([GHSA-h54q-g25f-9hg7](https://github.com/MaximeMRF/adonisjs-sentinel/security/advisories/GHSA-h54q-g25f-9hg7),
   low, reported by [@Kevinjohn](https://github.com/Kevinjohn)). Only

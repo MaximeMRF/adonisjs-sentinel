@@ -1,4 +1,5 @@
 import { test } from '@japa/runner'
+import type { HttpContext } from '@adonisjs/core/http'
 import { E_TOO_MANY_ATTEMPTS } from '../src/errors.js'
 import type { Sentinel } from '../src/sentinel.js'
 import type { SentinelConfigInput } from '../src/types.js'
@@ -323,6 +324,67 @@ test.group('Login', () => {
 
     const error = await attempt('192.0.2.3').catch((e) => e)
     assert.instanceOf(error, E_TOO_MANY_ATTEMPTS)
+  })
+})
+
+test.group('Login | Account sent twice', () => {
+  /** Bad passwords on `victim`, hidden behind a new account every time. */
+  async function reached(sentinel: Sentinel, request: (i: number) => HttpContext) {
+    let checked = 0
+    for (let i = 0; i < 20; i++) {
+      await run(protect(sentinel, 'login'), request(i), (ctx) => {
+        checked++
+        ctx.response.status(400)
+      }).catch(() => {})
+    }
+    return checked
+  }
+
+  test('a literal "user.email" key does not hide the nested field', async ({ assert }) => {
+    const sentinel = createSentinel({ login: { accountField: 'user.email' } })
+    const checked = await reached(sentinel, (i) =>
+      createContext({ body: { 'user.email': `r${i}@x.com`, 'user': { email: 'victim@x.com' } } })
+    )
+    assert.equal(checked, 5)
+  })
+
+  test('the query string does not hide the body', async ({ assert }) => {
+    const checked = await reached(createSentinel(), (i) => {
+      const ctx = createContext({ body: { email: 'victim@x.com' } })
+      ctx.request.updateQs({ email: `r${i}@x.com` })
+      return ctx
+    })
+    assert.equal(checked, 5)
+  })
+
+  test('a login on another account does not wipe the failures of the victim', async ({
+    assert,
+  }) => {
+    const sentinel = createSentinel()
+    for (let i = 0; i < 4; i++) {
+      await login(sentinel, { email: 'victim@x.com' }).run()
+    }
+    const ctx = createContext({ body: { email: 'mine@x.com' } })
+    ctx.request.updateQs({ email: 'victim@x.com' })
+    await run(protect(sentinel, 'login'), ctx)
+
+    await login(sentinel, { email: 'victim@x.com' }).run()
+    const error = await login(sentinel, { email: 'victim@x.com' })
+      .run()
+      .catch((e) => e)
+    assert.instanceOf(error, E_TOO_MANY_ATTEMPTS)
+  })
+
+  test('a form without the account field is logged once', async ({ assert }) => {
+    const sentinel = createSentinel()
+    const warnings: any[] = []
+    ;(sentinel as any).logger = { warn: (fields: any) => warnings.push(fields.sentinel) }
+    await run(protect(sentinel, 'login'), createContext())
+    assert.lengthOf(warnings, 0)
+    for (let i = 0; i < 3; i++) {
+      await run(protect(sentinel, 'login'), createContext({ body: { username: 'jane' } }))
+    }
+    assert.deepEqual(warnings, [{ event: 'account_field_missing', field: 'email' }])
   })
 })
 

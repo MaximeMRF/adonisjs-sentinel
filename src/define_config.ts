@@ -72,25 +72,75 @@ const DEFAULTS: SentinelConfig = {
   },
 }
 
+type Section = Exclude<keyof SentinelConfig, 'mode' | 'limiterStore' | 'skip'>
+
+/**
+ * Options without a default value.
+ */
+const OPTIONAL: { [S in Section]: (keyof SentinelConfig[S])[] } = {
+  login: ['mode', 'isSuccessful'],
+  signup: ['mode', 'isSuccessful'],
+  fingerprint: ['mode'],
+  beacon: ['mode'],
+  leakedPasswords: ['mode', 'check'],
+  logging: ['hashKey'],
+  weights: ['custom'],
+}
+
+/**
+ * A typo would otherwise keep the default without a word: neither the dev
+ * server nor the build of an app stops on a type error at boot.
+ */
+function assertKnownOptions(config: SentinelConfigInput) {
+  const sections = Object.keys(OPTIONAL) as Section[]
+  const check = (prefix: string, value: object | undefined, known: string[]) => {
+    for (const name of Object.keys(value ?? {})) {
+      if (!known.includes(name)) {
+        throw new Error(
+          `[Sentinel] unknown option ${prefix}${name}. Known options: ${known.join(', ')}`
+        )
+      }
+    }
+  }
+  check('', config, ['mode', 'limiterStore', 'skip', ...sections])
+  for (const section of sections) {
+    const known = [...Object.keys(DEFAULTS[section]), ...OPTIONAL[section]]
+    check(`${section}.`, config[section], known)
+  }
+}
+
+/**
+ * An option set to `undefined` (a value missing from a config server...) gets
+ * its default, like an option left out. Spread as is, it would turn off
+ * `login.rateLimit` or the account counters.
+ */
+function withDefaults<T extends object>(defaults: T, options: Partial<T> | undefined): T {
+  const given = Object.entries(options ?? {}).filter(([, value]) => value !== undefined)
+  return { ...defaults, ...(Object.fromEntries(given) as Partial<T>) }
+}
+
 /**
  * Fills the missing options with their defaults and validates the result.
  */
 export function defineConfig(config: SentinelConfigInput = {}): SentinelConfig {
+  assertKnownOptions(config)
   const resolved: SentinelConfig = {
-    mode: config.mode ?? DEFAULTS.mode,
+    // A null is refused by assertModes
+    mode: config.mode === undefined ? DEFAULTS.mode : config.mode,
     limiterStore: config.limiterStore,
     skip: config.skip,
-    login: { ...DEFAULTS.login, ...config.login },
-    signup: { ...DEFAULTS.signup, ...config.signup },
-    fingerprint: { ...DEFAULTS.fingerprint, ...config.fingerprint },
-    beacon: { ...DEFAULTS.beacon, ...config.beacon },
-    leakedPasswords: { ...DEFAULTS.leakedPasswords, ...config.leakedPasswords },
-    logging: { ...DEFAULTS.logging, ...config.logging },
-    weights: { ...DEFAULTS.weights, ...config.weights },
+    login: withDefaults(DEFAULTS.login, config.login),
+    signup: withDefaults(DEFAULTS.signup, config.signup),
+    fingerprint: withDefaults(DEFAULTS.fingerprint, config.fingerprint),
+    beacon: withDefaults(DEFAULTS.beacon, config.beacon),
+    leakedPasswords: withDefaults(DEFAULTS.leakedPasswords, config.leakedPasswords),
+    logging: withDefaults(DEFAULTS.logging, config.logging),
+    weights: withDefaults(DEFAULTS.weights, config.weights),
   }
 
   assertModes(resolved)
   assertLimits(resolved)
+  assertTypes(resolved)
 
   const { custom, ...weights } = resolved.weights
   if (custom !== undefined && typeof custom !== 'function') {
@@ -145,7 +195,9 @@ function assertModes(config: SentinelConfig) {
   }
   for (const [name, mode] of Object.entries(modes)) {
     if (mode !== undefined && mode !== 'block' && mode !== 'count') {
-      throw new Error(`[Sentinel] ${name} must be 'block' or 'count'`)
+      throw new Error(
+        `[Sentinel] ${name} must be 'block' or 'count', not ${String(JSON.stringify(mode)).slice(0, 50)}`
+      )
     }
   }
 }
@@ -174,19 +226,76 @@ function assertLimits({ login, signup, fingerprint, beacon }: SentinelConfig) {
 }
 
 /**
+ * A string such as 'false' is truthy, a null turns the option off, and a
+ * wrong field name or age disables a check: all without a word.
+ */
+function assertTypes({
+  login,
+  signup,
+  fingerprint,
+  leakedPasswords,
+  logging,
+  skip,
+}: SentinelConfig) {
+  const booleans = {
+    'login.rateLimit': login.rateLimit,
+    'signup.blockDisposableEmails': signup.blockDisposableEmails,
+    'fingerprint.enabled': fingerprint.enabled,
+    'leakedPasswords.enabled': leakedPasswords.enabled,
+    'logging.enabled': logging.enabled,
+    'logging.evidence': logging.evidence,
+  }
+  for (const [name, value] of Object.entries(booleans)) {
+    if (typeof value !== 'boolean') {
+      throw new Error(`[Sentinel] ${name} must be true or false`)
+    }
+  }
+
+  const names = {
+    'login.accountField': login.accountField,
+    'signup.emailField': signup.emailField,
+    'leakedPasswords.passwordField': leakedPasswords.passwordField,
+    'fingerprint.headerName': fingerprint.headerName,
+  }
+  for (const [name, value] of Object.entries(names)) {
+    if (typeof value !== 'string' || value.length === 0) {
+      throw new Error(`[Sentinel] ${name} must be a non-empty string`)
+    }
+  }
+
+  const functions = {
+    'skip': skip,
+    'login.isSuccessful': login.isSuccessful,
+    'signup.isSuccessful': signup.isSuccessful,
+  }
+  for (const [name, value] of Object.entries(functions)) {
+    if (value !== undefined && typeof value !== 'function') {
+      throw new Error(`[Sentinel] ${name} must be a function`)
+    }
+  }
+
+  const ages = {
+    'fingerprint.maxAgeMs': fingerprint.maxAgeMs,
+    'fingerprint.clockSkewMs': fingerprint.clockSkewMs,
+  }
+  for (const [name, value] of Object.entries(ages)) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error(`[Sentinel] ${name} must be a number of milliseconds, 0 or more`)
+    }
+  }
+}
+
+/**
  * A mistake here would otherwise turn the check off with a warning at best,
  * since passwords are let through without an answer.
  */
 function assertLeakedPasswords(config: SentinelConfig['leakedPasswords']) {
-  const { blockFrom, timeoutMs, passwordField, check, baseUrl } = config
+  const { blockFrom, timeoutMs, check, baseUrl } = config
   if (!Number.isInteger(blockFrom) || blockFrom < 1) {
     throw new Error('[Sentinel] leakedPasswords.blockFrom must be an integer of 1 or more')
   }
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) {
     throw new Error('[Sentinel] leakedPasswords.timeoutMs must be an integer from 1 to 60000')
-  }
-  if (typeof passwordField !== 'string' || passwordField.length === 0) {
-    throw new Error('[Sentinel] leakedPasswords.passwordField must be the name of a field')
   }
   if (check !== undefined && typeof check !== 'function') {
     throw new Error('[Sentinel] leakedPasswords.check must be a function')

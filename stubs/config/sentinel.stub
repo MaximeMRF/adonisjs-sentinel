@@ -19,7 +19,11 @@ const sentinelConfig = defineConfig({
   /**
    * Requests left alone (monitoring, end-to-end tests, a known NAT). Only
    * trust what a client cannot forge, like a secret header:
-   * skip: (ctx) => ctx.request.header('x-monitoring') === env.get('MONITORING_SECRET'),
+   * skip: (ctx) => {
+   *   // !!secret: a missing variable would skip every request
+   *   const secret = env.get('MONITORING_SECRET')
+   *   return !!secret && ctx.request.header('x-monitoring') === secret
+   * },
    */
 
   /**
@@ -27,6 +31,8 @@ const sentinelConfig = defineConfig({
    * counter off, rateLimit: false keeps only the device counter (if set).
    */
   login: {
+    // Field of your form or API: 'username', 'user.email'...
+    accountField: 'email',
     // All accounts together. High because an IPv4 is often shared (mobile
     // CGNAT, office NAT, VPN): failures of others must not block a good password
     maxAttemptsPerIp: 50,

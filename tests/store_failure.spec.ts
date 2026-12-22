@@ -127,3 +127,18 @@ test.group('Store failure', () => {
     assert.isFalse(await sentinel.limiter(options).delete('k'))
   })
 })
+
+test('the warning of a failing store does not hold the keys', ({ assert }) => {
+  const { sentinel } = setup()
+  const lines: any[] = []
+  ;(sentinel as any).logger = { warn: (...line: any[]) => lines.push(line) }
+  sentinel.warnStoreFailure(
+    Object.assign(
+      new Error("select * from `rate_limits` where `key` = 'sentinel:block:login:ip:203.0.113.7'"),
+      { code: 'SQLITE_ERROR', command: { args: ['sentinel:block:login:ip:203.0.113.7'] } }
+    )
+  )
+  assert.equal(lines[0][0].sentinel.reason, 'SQLITE_ERROR')
+  assert.include(lines[0][0].sentinel.detail, 'rate_limits')
+  assert.notInclude(JSON.stringify(lines), '203.0.113.7')
+})

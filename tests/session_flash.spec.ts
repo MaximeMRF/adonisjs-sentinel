@@ -150,4 +150,16 @@ test.group('Session flash of rejected HTML forms', () => {
     assert.equal(flashed.email, 'jane@gmail.com')
     assert.notInclude(JSON.stringify(all), SECRET)
   })
+
+  test('thousands of password fields do not freeze the server', async ({ assert }) => {
+    const flood = Object.fromEntries(Array.from({ length: 60_000 }, (_, i) => [`pwd${i}`, 'x']))
+    const start = performance.now()
+    const { error, flashed } = await rejectedThenFollowed('signup', { ...FORM, ...flood })
+
+    assert.instanceOf(error, E_DISPOSABLE_EMAIL)
+    // Several seconds when every field is compared with every hidden name
+    assert.isBelow(performance.now() - start, 500)
+    assert.isUndefined(flashed.input?.pwd0)
+    assert.notInclude(JSON.stringify(flashed), SECRET)
+  })
 })

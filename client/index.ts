@@ -213,13 +213,20 @@ export function createSentinel(options: SentinelClientOptions): SentinelClient {
       if (xsrf) {
         beaconHeaders['x-xsrf-token'] = xsrf
       }
-      await fetch(url, {
+      const response = await fetch(url, {
         method: 'POST',
         headers: beaconHeaders,
         body: JSON.stringify({ page: location.pathname }),
         credentials: 'same-origin',
         keepalive: true,
       })
+      // 429 is its rate limit. Anything else is a setup mistake (no route, a
+      // CSRF refusal that redirects) that would stay unnoticed
+      if (response.status !== 204 && response.status !== 429) {
+        console.warn(
+          `[sentinel] the beacon was not recorded (${url} answered ${response.status}). Check the route, and enableXsrfCookie in config/shield.ts`
+        )
+      }
     } catch {
       // A beacon is best effort: never break the page
     }
