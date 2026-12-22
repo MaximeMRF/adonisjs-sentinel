@@ -25,6 +25,24 @@ test.group('defineConfig', () => {
     })
   })
 
+  test('refuses an unknown mode, global or per rule', ({ assert }) => {
+    assert.throws(() => defineConfig({ mode: 'Block' as any }), /mode must be 'block' or 'count'/)
+    for (const rule of ['login', 'signup', 'fingerprint', 'beacon', 'leakedPasswords'] as const) {
+      assert.throws(() => defineConfig({ [rule]: { mode: 'on' } }), new RegExp(`${rule}\\.mode`))
+    }
+  })
+
+  test('refuses a limit that is not an integer of 1 or more, or false', ({ assert }) => {
+    for (const limit of [0, -1, 1.5, Number.NaN, 'five', true]) {
+      assert.throws(
+        () => defineConfig({ login: { maxAccountsPerIp: limit as any } }),
+        /login\.maxAccountsPerIp must be an integer/
+      )
+    }
+    assert.throws(() => defineConfig({ beacon: { maxPerIp: 0 } }), /beacon\.maxPerIp/)
+    assert.isFalse(defineConfig({ login: { maxAttemptsPerIp: false } }).login.maxAttemptsPerIp)
+  })
+
   test('merges partial sections with the defaults', ({ assert }) => {
     const config = defineConfig({ login: { maxAttemptsPerIp: 80 } })
 

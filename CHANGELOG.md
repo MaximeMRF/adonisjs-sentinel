@@ -7,6 +7,14 @@ minor version may contain breaking changes.
 
 ### Breaking
 
+- `login.maxAccountsPerIp` is on by default (5), also for an existing config that
+  does not set it. If your login counters are in `'block'` mode and many users share
+  one IP (school, company, mobile network), real logins may be refused after the
+  update, even with the right password: 5 failed logins on 5 different accounts are
+  enough. Raise it, or set it to `false`.
+- The config is checked more strictly, at boot and on `reload()`: a `mode` other than
+  `'block'` or `'count'`, a limit that is not an integer of 1 or more (or `false`) and
+  an unknown `limiterStore` are errors. `'Block'` used to block nothing, silently.
 - `Sentinel#weight()` is now async (`await sentinel.weight(ctx, rule)`), for
   `weights.custom`.
 - New members in exported types: `aiAgent` in `SentinelDetections` and
@@ -42,6 +50,8 @@ minor version may contain breaking changes.
   people could not log in or sign up. It happens outside a secure context (plain
   HTTP on an IP, not `localhost`) or when the media APIs are turned off.
 
+- `sentinel:reset-limits --ip` also clears the failed signups counter.
+
 ### Security
 
 - A refused HTML form no longer flashes `passwordConfirmation` to the session
@@ -49,7 +59,8 @@ minor version may contain breaking changes.
   low, reported by [@Kevinjohn](https://github.com/Kevinjohn)). Only
   `password_confirmation` was excluded: after a refused signup, the confirmation
   stayed in the session until the next request. The custom password field of
-  `leakedPasswords.passwordField` and its confirmations are excluded too.
+  `leakedPasswords.passwordField` and its confirmations are excluded too, and so is
+  any top-level field named after a password (`new_password`, `pwd`...).
 
 ## 0.1.0-beta.1 (2026-12-16)
 

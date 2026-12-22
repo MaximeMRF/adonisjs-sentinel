@@ -38,11 +38,11 @@ function failureReason(error: unknown): string {
  * as sensitive as the password.
  */
 export class LeakedPasswords {
-  #lastWarning = 0
-
   constructor(
     protected config: SentinelConfig['leakedPasswords'],
-    protected logger: Logger
+    protected logger: Logger,
+    /** Shared by the instances `reload()` creates, or each one would warn again. */
+    protected lastWarning = { at: 0 }
   ) {}
 
   /**
@@ -127,10 +127,10 @@ export class LeakedPasswords {
 
   #warn(error: unknown) {
     const now = Date.now()
-    if (now - this.#lastWarning < WARNING_INTERVAL_MS) {
+    if (now - this.lastWarning.at < WARNING_INTERVAL_MS) {
       return
     }
-    this.#lastWarning = now
+    this.lastWarning.at = now
     const reason = failureReason(error)
     this.logger.warn(
       { sentinel: { event: 'leaked_passwords_unavailable', reason } },

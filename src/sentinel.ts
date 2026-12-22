@@ -64,6 +64,7 @@ function expandIpv6(ip: string): string[] {
 export interface LimiterManagerLike {
   use(options: LimiterConsumptionOptions): Limiter
   use(store: string, options: LimiterConsumptionOptions): Limiter
+  config?: { stores: Record<string, unknown> }
 }
 
 export type LoginCounter = 'ip' | 'accountAndIp' | 'account' | 'accountsPerIp' | 'device'
@@ -91,6 +92,12 @@ const MAX_LOGGED_USER_AGENT = 256
 const WARNING_INTERVAL_MS = 60_000
 
 /**
+ * Longest wait for the config source in `reload()`. Reloads run one after the
+ * other: a source that never answers would block all the next ones.
+ */
+const RELOAD_TIMEOUT_MS = 10_000
+
+/**
  * Resolves the config again on `reload()` (the provider passes the
  * `config/sentinel.ts` source).
  */
@@ -103,6 +110,8 @@ export interface SentinelOptions {
   logKey?: (config: SentinelConfig) => string | undefined
   /** Runs before swapping a config in `reload()` (the provider checks production). */
   validate?: (config: SentinelConfig) => void
+  /** Longest wait for `source` in `reload()`. @default 10000 */
+  reloadTimeoutMs?: number
 }
 
 /**
@@ -111,6 +120,11 @@ export interface SentinelOptions {
  */
 export class Sentinel {
   readonly disposableEmails: DisposableEmails
+  /**
+   * Longest wait of a login for the other new accounts being checked from
+   * its IP, see `maxAccountsPerIp`.
+   */
+  slotTimeoutMs = 5000
   #config: SentinelConfig
   #leakedPasswords: LeakedPasswords
   /** Last `reload()` in flight: reloads run one after the other. */
@@ -120,6 +134,8 @@ export class Sentinel {
   #fallbackManager?: LimiterManager<any>
   #lastStoreWarning = 0
   #lastWeightWarning = 0
+  #leakedPasswordsWarning = { at: 0 }
+  #reloadTimeoutMs: number
   /** Tokens sent in a form field, see `takeFormToken`. */
   #formTokens = new WeakMap<HttpContext, string>()
   #configSource?: SentinelConfigSource
@@ -134,12 +150,14 @@ export class Sentinel {
     protected logKey?: string,
     options: SentinelOptions = {}
   ) {
+    this.#assertStore(config)
     this.#config = config
     this.#configSource = options.source
     this.#logKeyResolver = options.logKey
     this.#configValidator = options.validate
+    this.#reloadTimeoutMs = options.reloadTimeoutMs ?? RELOAD_TIMEOUT_MS
     this.disposableEmails = new DisposableEmails()
-    this.#leakedPasswords = new LeakedPasswords(config.leakedPasswords, logger)
+    this.#leakedPasswords = this.#createLeakedPasswords(config)
   }
 
   /** Live config. Read only: change it with `reload()`, which validates it. */
@@ -162,15 +180,55 @@ export class Sentinel {
    * whole config, not a patch: what it leaves out goes back to the defaults.
    *
    * Calls run one after the other, so the last call wins even when an
-   * earlier source answers later.
+   * earlier source answers later. A failure is thrown and logged: a timer
+   * calling `reload()` has nobody to catch it.
    */
   reload(input?: SentinelConfigInput): Promise<SentinelConfig> {
     const run = this.#reloading.then(
       () => this.#reload(input),
       () => this.#reload(input)
     )
-    this.#reloading = run.catch(() => {})
+    this.#reloading = run.catch((error) => {
+      this.logger.warn(
+        { sentinel: { event: 'reload_failed' }, err: error },
+        '[Sentinel] reload() failed, the previous config is kept'
+      )
+    })
     return run
+  }
+
+  #createLeakedPasswords(config: SentinelConfig) {
+    return new LeakedPasswords(config.leakedPasswords, this.logger, this.#leakedPasswordsWarning)
+  }
+
+  /**
+   * An unknown store would otherwise answer a 500 on every protected route.
+   */
+  #assertStore({ limiterStore }: SentinelConfig) {
+    const known = this.limiterManager.config?.stores
+    if (limiterStore !== undefined && known && !Object.hasOwn(known, limiterStore)) {
+      throw new RuntimeException(
+        `[Sentinel] limiterStore "${limiterStore}" is not a store of config/limiter.ts`
+      )
+    }
+  }
+
+  async #readSource(source: SentinelConfigSource): Promise<SentinelConfigInput> {
+    const { promise: timeout, reject } = Promise.withResolvers<never>()
+    const timer = setTimeout(
+      () =>
+        reject(
+          new RuntimeException(
+            `[Sentinel] the config source did not answer within ${this.#reloadTimeoutMs} ms`
+          )
+        ),
+      this.#reloadTimeoutMs
+    )
+    try {
+      return await Promise.race([(async () => source())(), timeout])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   async #reload(input?: SentinelConfigInput): Promise<SentinelConfig> {
@@ -181,13 +239,14 @@ export class Sentinel {
           '[Sentinel] reload() without a config needs config/sentinel.ts as a config provider'
         )
       }
-      nextInput = await this.#configSource()
+      nextInput = await this.#readSource(this.#configSource)
     }
 
     const next = defineConfig(nextInput)
     this.#configValidator?.(next)
+    this.#assertStore(next)
     const nextLogKey = this.#logKeyResolver ? this.#logKeyResolver(next) : this.logKey
-    const nextLeakedPasswords = new LeakedPasswords(next.leakedPasswords, this.logger)
+    const nextLeakedPasswords = this.#createLeakedPasswords(next)
     this.#config = next
     this.#leakedPasswords = nextLeakedPasswords
     this.logKey = nextLogKey

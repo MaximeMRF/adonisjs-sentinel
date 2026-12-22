@@ -88,6 +88,9 @@ export function defineConfig(config: SentinelConfigInput = {}): SentinelConfig {
     weights: { ...DEFAULTS.weights, ...config.weights },
   }
 
+  assertModes(resolved)
+  assertLimits(resolved)
+
   const { custom, ...weights } = resolved.weights
   if (custom !== undefined && typeof custom !== 'function') {
     throw new Error('[Sentinel] weights.custom must be a function')
@@ -124,6 +127,49 @@ export function defineConfig(config: SentinelConfigInput = {}): SentinelConfig {
   }
 
   return resolved
+}
+
+/**
+ * Anything but 'block' only observes: a typo such as 'Block' would turn the
+ * protection off without a word.
+ */
+function assertModes(config: SentinelConfig) {
+  const modes = {
+    'mode': config.mode,
+    'login.mode': config.login.mode,
+    'signup.mode': config.signup.mode,
+    'fingerprint.mode': config.fingerprint.mode,
+    'beacon.mode': config.beacon.mode,
+    'leakedPasswords.mode': config.leakedPasswords.mode,
+  }
+  for (const [name, mode] of Object.entries(modes)) {
+    if (mode !== undefined && mode !== 'block' && mode !== 'count') {
+      throw new Error(`[Sentinel] ${name} must be 'block' or 'count'`)
+    }
+  }
+}
+
+/**
+ * 0 would refuse everyone, and a string or NaN breaks the counter.
+ */
+function assertLimits({ login, signup, fingerprint, beacon }: SentinelConfig) {
+  const limits = {
+    'login.maxAttemptsPerIp': login.maxAttemptsPerIp,
+    'login.maxAttemptsPerAccountAndIp': login.maxAttemptsPerAccountAndIp,
+    'login.maxAttemptsPerAccount': login.maxAttemptsPerAccount,
+    'login.maxAccountsPerIp': login.maxAccountsPerIp,
+    'login.maxAttemptsPerDevice': login.maxAttemptsPerDevice,
+    'signup.maxSignupsPerIp': signup.maxSignupsPerIp,
+    'signup.maxFailedSignupsPerIp': signup.maxFailedSignupsPerIp,
+    'signup.maxSignupsPerDevice': signup.maxSignupsPerDevice,
+    'fingerprint.maxTokensPerIp': fingerprint.maxTokensPerIp,
+    'beacon.maxPerIp': beacon.maxPerIp,
+  }
+  for (const [name, limit] of Object.entries(limits)) {
+    if (limit !== false && (!Number.isSafeInteger(limit) || limit < 1)) {
+      throw new Error(`[Sentinel] ${name} must be an integer of 1 or more, or false to turn it off`)
+    }
+  }
 }
 
 /**

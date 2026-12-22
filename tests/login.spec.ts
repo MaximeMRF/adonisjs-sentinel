@@ -511,6 +511,106 @@ test.group('Login | Accounts per IP', () => {
     assert.deepInclude(ctx.sentinel!.matches[0].details!, { limit: 'accountsPerIp' })
   })
 
+  /**
+   * Logins in flight at the same time: every controller waits for the others.
+   */
+  async function together(sentinel: Sentinel, emails: string[], status: number) {
+    const results = await Promise.all(
+      emails.map((email) => {
+        const ctx = createContext({ body: { email, password: 'x' } })
+        return protect(sentinel, 'login')
+          .handle(ctx, async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20))
+            ctx.response.status(status)
+          })
+          .then(
+            () => 'let through',
+            (error) => tooMany(error)
+          )
+      })
+    )
+    return results.filter((result) => result === 'let through').length
+  }
+  const users = (count: number, name = 'user') =>
+    Array.from({ length: count }, (_, i) => `${name}${i}@example.com`)
+  const pointsLeft = (sentinel: Sentinel) =>
+    sentinel
+      .limiter(sentinel.loginLimits('accountsPerIp')!)
+      .remaining(sentinel.limiterKey('login', 'block', 'accounts-ip', '203.0.113.7'))
+
+  test('successful logins at the same time are never refused nor counted', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    assert.equal(await together(sentinel, users(30), 302), 30)
+    assert.equal(await pointsLeft(sentinel), 3)
+    assert.equal(await together(sentinel, ['next@example.com'], 302), 1)
+  })
+
+  test('parallel failures on one account count it once', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    await together(sentinel, Array(5).fill('jane@example.com'), 400)
+    assert.equal(await pointsLeft(sentinel), 2)
+  })
+
+  test('a parallel burst tries no more accounts than the limit', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    assert.equal(await together(sentinel, users(50), 400), 3)
+    assert.equal(await together(sentinel, ['next@example.com'], 302), 0)
+  })
+
+  test('failures already counted leave fewer slots to a burst', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    await fail(sentinel, 1, { email: 'first@example.com' })
+    assert.equal(await together(sentinel, users(20), 400), 2)
+  })
+
+  test('waiting too long is refused without blocking the IP', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    sentinel.slotTimeoutMs = 0
+    // 3 slots: the others do not wait
+    assert.equal(await together(sentinel, users(10), 302), 3)
+    assert.equal(await pointsLeft(sentinel), 3)
+    assert.equal(await together(sentinel, ['next@example.com'], 302), 1)
+  })
+
+  test('a slot is freed when the login throws', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    sentinel.slotTimeoutMs = 0
+    for (const email of users(5)) {
+      const ctx = createContext({ body: { email, password: 'x' } })
+      await assert.rejects(
+        () =>
+          protect(sentinel, 'login').handle(ctx, async () => {
+            throw new Error('controller bug')
+          }),
+        /controller bug/
+      )
+    }
+    assert.equal(await together(sentinel, ['next@example.com'], 302), 1)
+  })
+
+  test('an attacker cannot empty the counter with an account of their own', async ({ assert }) => {
+    const sentinel = setupAccounts()
+    await fail(sentinel, 1, { email: 'victim0@example.com' })
+    await fail(sentinel, 1, { email: 'victim1@example.com' })
+    await fail(sentinel, 1, { email: 'mine@example.com' })
+    // Parallel successes only take their own account off, once
+    await together(sentinel, Array(10).fill('mine@example.com'), 302)
+    assert.equal(await pointsLeft(sentinel), 1)
+  })
+
+  test('in count mode, a success over the limit gives its point back', async ({ assert }) => {
+    const sentinel = setupAccounts({}, 'count')
+    await fail(sentinel, 1, { email: 'a@example.com' })
+    await fail(sentinel, 1, { email: 'b@example.com' })
+    await fail(sentinel, 1, { email: 'c@example.com' })
+    await login(sentinel, { email: 'd@example.com', status: 302 }).run()
+    await login(sentinel, { email: 'a@example.com', status: 302 }).run()
+    const left = await sentinel
+      .limiter(sentinel.loginLimits('accountsPerIp')!)
+      .remaining(sentinel.limiterKey('login', 'count', 'accounts-ip', '203.0.113.7'))
+    assert.equal(left, 1)
+  })
+
   test('false turns the counter off', async ({ assert }) => {
     const sentinel = setupAccounts({ maxAccountsPerIp: false })
     for (let i = 0; i < 10; i++) {

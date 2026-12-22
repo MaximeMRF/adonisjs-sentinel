@@ -61,7 +61,7 @@ That's it. No change in your controllers or views. The argument is type checked:
 
 ### Login
 
-Points are reserved on every counter before the controller runs. Successful logins give them back, so only failures count:
+Points are reserved before the controller runs (except for `maxAccountsPerIp`, see below). Successful logins give them back, so only failures count:
 
 | Counter                             | Option                       | Default                            |
 | ----------------------------------- | ---------------------------- | ---------------------------------- |
@@ -75,7 +75,11 @@ The IP counter covers every account together, so it stays high: behind a mobile 
 
 The account counter is scoped to the IP: someone typing wrong passwords for `jane@example.com` from another IP blocks themselves, not Jane. People sharing her IP (same office, same CGNAT) can still block her there, until the block expires.
 
-The accounts counter (`maxAccountsPerIp`) counts accounts, not attempts: a person gets 1 or 2 accounts wrong, a credential stuffing bot tries a new one at every attempt. An account counts once per window however many times it fails, a successful login takes it off, and the weight of a suspicious request does not apply. Once an IP reaches the limit, only new accounts are refused: Jane retrying her own account from the office stays under the other counters. The default (5) suits most apps; raise it for a big app with many users behind one IP (a large office, a school, a mobile CGNAT). Parallel requests on a new account may count it more than once (a double click counts 2 accounts): the marker is written after the response.
+The accounts counter (`maxAccountsPerIp`) counts accounts, not attempts: a person gets 1 or 2 accounts wrong, a credential stuffing bot tries a new one at every attempt. An account counts once per window however many times it fails, a successful login takes it off, and the weight of a suspicious request does not apply.
+
+**Once an IP reaches that limit, only the accounts that already failed there can still log in. Everyone else behind the IP is refused, even with the right password**, until the block ends. One person failing on 5 made-up emails is enough to do it to an office, a school or a mobile CGNAT. Raise the limit if many of your users share an IP, or set it to `false`.
+
+Only failures count, so people logging in at the same time never fill this counter. A burst of parallel attempts does not get past it either: in `block`, at most 5 new accounts are checked at once per IP, minus the failures already counted, and the others wait for their turn. An office logging in together is slowed down a little, not refused. After 5 seconds of waiting, the login gets a `429` that can be retried right away and does not block the IP.
 
 The overall account counter (`maxAttemptsPerAccount`) slows down attacks spread over many IPs, but it is off by default: reaching it blocks the owner too, from every IP, and a login of the owner does not reset it. Anyone with enough IPs could then keep an account locked. Turn it on with a high value (`maxAttemptsPerAccount: 50`) only if you accept that trade-off.
 
@@ -149,7 +153,7 @@ if (await sentinel.leakedPasswords.isLeaked(password)) {
 }
 ```
 
-`isLeaked()` only answers: it blocks and logs nothing, whatever the mode, and always says `false` while the option is off. `count()` gives the number of appearances, or `null` without an answer.
+`isLeaked()` only answers: it blocks nothing and does not log the leaked passwords it finds, whatever the mode (only the `warn` line of an API that does not answer), and always says `false` while the option is off. `count()` gives the number of appearances, or `null` without an answer.
 
 - **What leaves your server:** the first 5 characters of the SHA-1 of the password, shared by about 2,000 leaked passwords. The comparison runs in your app. The hash is never stored nor logged.
 - **When the API is down or slow** (`timeoutMs`, 1.5 s), the password is let through, with a `warn` line at most once a minute. A signup waits for the answer. Be careful when lowering the timeout: an app with few signups opens a new connection each time, which can take several hundred milliseconds, and leaked passwords would slip through. If you see the `warn` line often, raise it.
@@ -259,7 +263,7 @@ import { defineConfig } from '@maximemrf/adonisjs-sentinel'
 import config from '#services/my_config' // your source
 
 export default configProvider.create(async () => {
-  return defineConfig({ mode: config.get('sentinel.mode'), /* ... */ })
+  return defineConfig({ mode: config.get('sentinel.mode') /* ... */ })
 })
 ```
 
@@ -273,7 +277,7 @@ import sentinel from '@maximemrf/adonisjs-sentinel/services/main'
 await sentinel.reload()
 ```
 
-`reload()` re-resolves the `configProvider`, validates it with `defineConfig`, runs the production check and swaps `config` atomically: the same `Sentinel`, limiter manager and logger keep serving, and the previous config stays if the new one is invalid. The log hash key is recomputed too. `reload(nextConfig)` also accepts a config directly; without a `configProvider`, `reload()` throws.
+`reload()` re-resolves the `configProvider`, validates it with `defineConfig`, runs the production check and swaps `config` atomically: the same `Sentinel`, limiter manager and logger keep serving, and the previous config stays if the new one is invalid. The log hash key is recomputed too. `reload(nextConfig)` also accepts a config directly. When `config/sentinel.ts` exports a plain config, `reload()` applies that file's config again, as it was at boot: it undoes a previous `reload(nextConfig)`.
 
 A few things to know:
 
@@ -281,6 +285,7 @@ A few things to know:
 - **A config, not a patch.** `reload({ mode: 'block' })` puts every other option back to its default. Pass the whole config, or let `reload()` ask the `configProvider`.
 - **Boot needs the source.** The `configProvider` runs at boot: if your config server is down, the app does not start. Catch the error in the provider and return a fallback config if that is not what you want.
 - **One process, one config.** With several instances (pods, PM2 cluster), each one must call `reload()`, for example on a Redis pub/sub message. Until they all have, they may apply different limits.
+- **A failure is thrown and logged** (`warn`, event `reload_failed`), and the previous config stays. A source that does not answer within 10 seconds is a failure.
 - Calls run one after the other, so the last call wins.
 
 ### Behind a proxy or a load balancer
@@ -304,6 +309,7 @@ The limits per IP suit a small or medium app. Behind one IPv4 there may be an of
 | ------------------------------ | --------- | --------------------------------------------------------------------- |
 | `fingerprint.maxTokensPerIp`   | 30/min    | Browser tokens on every protected route but the beacon, successes too |
 | `beacon.maxPerIp`              | 30/min    | Beacons, one per page load                                            |
+| `login.maxAccountsPerIp`       | 5/15 min  | Different accounts with a failed login. The first to raise            |
 | `login.maxAttemptsPerIp`       | 50/15 min | Failed logins                                                         |
 | `signup.maxSignupsPerIp`       | 10/hour   | Successful signups                                                    |
 | `signup.maxFailedSignupsPerIp` | 30/hour   | Failed signups                                                        |
@@ -414,7 +420,7 @@ if (ctx.sentinel?.matches.some((match) => match.mode === 'count')) {
 
 ## Errors
 
-Errors answer like the ones of `@adonisjs/auth`: JSON for API requests, a flashed `error` and a redirect back for HTML forms.
+Errors answer like the ones of `@adonisjs/auth`: JSON for API requests, a flashed `error` and a redirect back for HTML forms. The input is flashed too, without the top-level fields named after a password (`password`, `new_password`, `pwd`...) nor `leakedPasswords.passwordField`. If your form names it otherwise (`secret`) or nests it (`user.password`), set `passwordField`, even with the check off.
 
 The client only gets a generic message. Which counter was reached (IP, account, device), why the browser check failed and which detection rules matched stay on the server, in the [logs](#logging) and in `ctx.sentinel.matches`: an attacker cannot learn what to rotate or fix.
 
@@ -537,6 +543,8 @@ node ace sentinel:reset-limits --account jane@example.com --ip 203.0.113.7 # the
 node ace sentinel:reset-limits --account jane@example.com # only with login.maxAttemptsPerAccount
 node ace sentinel:reset-limits --fsid 8f3c… # a device, the fsid of the logs
 ```
+
+`--ip` alone does not know which accounts already failed from that IP: until the window ends, they do not count again in `maxAccountsPerIp`. Pass `--account` too to clear one.
 
 Only the counters of Sentinel are deleted, never the other limits of your store. By default, an account is only counted per IP: `--account` then needs `--ip`, and fails alone. The command says how many counters it cleared, and warns when it found none. With the `memory` store, the counters live in the server process: the command cannot reach them, restart the server instead.
 
@@ -668,7 +676,6 @@ Without the browser client, Sentinel is rate limiting you could build yourself w
 
 Ideas for the next versions, in no fixed order and without dates. Tell us [what you need](https://github.com/MaximeMRF/adonisjs-sentinel/issues):
 
-- **Leaked passwords (opt-in):** spot the logins and signups that use a password known from a data breach.
 - **AI agents in a real browser:** recognize more of them, by the way they click and type.
 - **Trusted devices:** let the owner of an account log in from a known browser while the account is under attack.
 

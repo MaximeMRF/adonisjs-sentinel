@@ -49,6 +49,15 @@ export abstract class SentinelException extends Exception {
   }
 
   /**
+   * Any other top-level field named after a password (`new_password`,
+   * `repeatPassword`, `pwd`) stays out of the session too.
+   */
+  #fieldsToHide(ctx: HttpContext) {
+    const names = Object.keys({ ...ctx.request.original(), ...ctx.request.all() })
+    return [...this.#hiddenFields, ...names.filter((name) => /passw|passphrase|pwd/i.test(name))]
+  }
+
+  /**
    * Extra fields of the JSON error.
    */
   protected meta(): Record<string, unknown> {
@@ -63,7 +72,7 @@ export abstract class SentinelException extends Exception {
       case null: {
         const session = (ctx as any).session
         if (session) {
-          session.flashExcept(error.#hiddenFields)
+          session.flashExcept(error.#fieldsToHide(ctx))
           session.flash('error', message)
           session.flashErrors({ [this.publicCode()!]: message })
           ctx.response.redirect('back', true)

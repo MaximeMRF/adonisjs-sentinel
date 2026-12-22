@@ -92,6 +92,20 @@ test.group('Session flash of rejected HTML forms', () => {
     assert.notInclude(JSON.stringify(all), SECRET)
   })
 
+  test('fields named after a password are never flashed', async ({ assert }) => {
+    const { flashed, all } = await rejectedThenFollowed('signup', {
+      email: 'jane@yopmail.com',
+      passport: 'X123',
+      repeat_password: SECRET,
+      newPassword: SECRET,
+      pwd: SECRET,
+    })
+
+    assert.equal(flashed.email, 'jane@yopmail.com')
+    assert.equal(flashed.passport, 'X123')
+    assert.notInclude(JSON.stringify(all), SECRET)
+  })
+
   test('a signup rejected over a limit does not flash a password', async ({ assert }) => {
     const sentinel = createSentinel({ signup: { maxSignupsPerIp: 1 } })
     let last: Awaited<ReturnType<typeof rejectedThenFollowed>> | undefined

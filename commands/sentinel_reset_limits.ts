@@ -63,7 +63,18 @@ export default class SentinelResetLimits extends BaseCommand {
           sentinel.loginLimits('accountsPerIp'),
           sentinel.limiterKey('login', mode, 'accounts-ip', ip),
         ])
+        counters.push([
+          sentinel.loginLimits('accountsPerIp') && {
+            requests: sentinel.loginLimits('accountsPerIp')!.requests,
+            duration: 60,
+          },
+          sentinel.limiterKey('login', mode, 'accounts-slots', ip),
+        ])
         counters.push([sentinel.signupLimits('ip'), sentinel.limiterKey('signup', mode, 'ip', ip)])
+        counters.push([
+          sentinel.signupLimits('failedIp'),
+          sentinel.limiterKey('signup', mode, 'failed-ip', ip),
+        ])
         counters.push([sentinel.beaconLimits(), sentinel.limiterKey('beacon', mode, 'ip', ip)])
         counters.push([sentinel.tokenLimits(), sentinel.limiterKey('fingerprint', mode, 'ip', ip)])
       }

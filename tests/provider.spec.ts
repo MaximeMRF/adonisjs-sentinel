@@ -2,12 +2,15 @@ import { createHmac } from 'node:crypto'
 import { test } from '@japa/runner'
 import { configProvider } from '@adonisjs/core'
 import { IgnitorFactory } from '@adonisjs/core/factories'
+import { LoggerFactory } from '@adonisjs/core/factories/logger'
 import { defineConfig as defineHttpConfig } from '@adonisjs/core/http'
 import { defineConfig as defineLimiterConfig, stores } from '@adonisjs/limiter'
 import SentinelResetLimits from '../commands/sentinel_reset_limits.js'
 import { DEFAULT_FINGERPRINT_KEY, defineConfig } from '../src/define_config.js'
 import { Sentinel } from '../src/sentinel.js'
 import type { SentinelConfigInput } from '../src/types.js'
+
+const silentLogger = new LoggerFactory().merge({ enabled: false }).create()
 
 async function createApp(
   baseUrl: URL,
@@ -373,7 +376,7 @@ test.group('Provider', () => {
     const sentinel = new Sentinel(
       defineConfig({ mode: 'count' }),
       { use: () => ({}) as never },
-      {} as never
+      silentLogger
     )
     assert.equal(sentinel.config.mode, 'count')
 
@@ -385,7 +388,7 @@ test.group('Provider', () => {
   })
 
   test('reload without a config needs the config source', async ({ assert }) => {
-    const sentinel = new Sentinel(defineConfig({}), { use: () => ({}) as never }, {} as never)
+    const sentinel = new Sentinel(defineConfig({}), { use: () => ({}) as never }, silentLogger)
     await assert.rejects(() => sentinel.reload(), /config\/sentinel\.ts as a config provider/)
   })
 
@@ -441,7 +444,7 @@ test.group('Provider', () => {
   })
 
   test('reload rebuilds the leaked password checker with the new options', async ({ assert }) => {
-    const sentinel = new Sentinel(defineConfig({}), { use: () => ({}) as never }, {} as never)
+    const sentinel = new Sentinel(defineConfig({}), { use: () => ({}) as never }, silentLogger)
     const before = sentinel.leakedPasswords
     assert.isNull(await before.count('hunter2'))
 
@@ -457,7 +460,7 @@ test.group('Provider', () => {
     const sentinel = new Sentinel(
       defineConfig({ mode: 'count' }),
       { use: () => ({}) as never },
-      {} as never
+      silentLogger
     )
     assert.throws(() => {
       ;(sentinel as any).config = defineConfig({ mode: 'block' })
@@ -470,7 +473,7 @@ test.group('Provider', () => {
     const sentinel = new Sentinel(
       defineConfig({ mode: 'count' }),
       { use: () => ({}) as never },
-      {} as never,
+      silentLogger,
       undefined,
       { source: () => new Promise<SentinelConfigInput>((resolve) => answers.push(resolve)) }
     )
@@ -492,9 +495,92 @@ test.group('Provider', () => {
   })
 
   test('a failed reload does not stop the next one', async ({ assert }) => {
-    const sentinel = new Sentinel(defineConfig({}), { use: () => ({}) as never }, {} as never)
+    const sentinel = new Sentinel(defineConfig({}), { use: () => ({}) as never }, silentLogger)
     await assert.rejects(() => sentinel.reload({ login: { windowDuration: 'invalid' } }))
     await sentinel.reload({ mode: 'block' })
     assert.equal(sentinel.config.mode, 'block')
+  })
+
+  test('a failed reload is logged, even when nobody catches it', async ({ assert }) => {
+    const warnings: any[] = []
+    const logger = { warn: (fields: any) => warnings.push(fields) }
+    const sentinel = new Sentinel(
+      defineConfig({}),
+      { use: () => ({}) as never },
+      logger as never,
+      undefined,
+      { source: () => Promise.reject(new Error('config server down')) }
+    )
+    await assert.rejects(() => sentinel.reload(), /config server down/)
+    await new Promise((resolve) => setImmediate(resolve))
+
+    assert.lengthOf(warnings, 1)
+    assert.equal(warnings[0].sentinel.event, 'reload_failed')
+  })
+
+  test('a source that never answers does not block the next reloads', async ({ assert }) => {
+    const sentinel = new Sentinel(
+      defineConfig({}),
+      { use: () => ({}) as never },
+      silentLogger,
+      undefined,
+      { source: () => new Promise<never>(() => {}), reloadTimeoutMs: 20 }
+    )
+    const stuck = assert.rejects(() => sentinel.reload(), /did not answer within 20 ms/)
+    await sentinel.reload({ mode: 'block' })
+    await stuck
+    assert.equal(sentinel.config.mode, 'block')
+  })
+
+  test('an unknown limiter store is refused, at boot and on reload', async ({ assert, fs }) => {
+    await assert.rejects(
+      () => createApp(fs.baseUrl, { limiterStore: 'nope' }),
+      /limiterStore "nope" is not a store/
+    )
+
+    const app = await createApp(fs.baseUrl, { limiterStore: 'memory' })
+    const sentinel = await app.container.make(Sentinel)
+    await assert.rejects(() => sentinel.reload({ limiterStore: 'nope' }), /is not a store/)
+    assert.equal(sentinel.config.limiterStore, 'memory')
+  })
+
+  test('reload() with a plain config file applies the file again', async ({ assert, fs }) => {
+    const app = await createApp(fs.baseUrl, { mode: 'count' })
+    const sentinel = await app.container.make(Sentinel)
+    await sentinel.reload({ mode: 'block' })
+    await sentinel.reload()
+    assert.equal(sentinel.config.mode, 'count')
+  })
+
+  test('the leaked passwords warning stays once a minute across reloads', async ({ assert }) => {
+    const warnings: any[] = []
+    const logger = { warn: (fields: any) => warnings.push(fields) }
+    const config: SentinelConfigInput = {
+      leakedPasswords: { enabled: true, check: () => Promise.reject(new Error('down')) },
+    }
+    const sentinel = new Sentinel(
+      defineConfig(config),
+      { use: () => ({}) as never },
+      logger as never
+    )
+    await sentinel.leakedPasswords.isLeaked('hunter2')
+    await sentinel.reload(config)
+    await sentinel.leakedPasswords.isLeaked('hunter2')
+    assert.lengthOf(warnings, 1)
+  })
+
+  test('sentinel:reset-limits --ip clears the failed signups', async ({ assert, fs }) => {
+    const app = await createApp(fs.baseUrl)
+    const sentinel = await app.container.make('sentinel')
+    const failed = sentinel.limiter(sentinel.signupLimits('failedIp')!)
+    const key = sentinel.limiterKey('signup', 'block', 'failed-ip', '203.0.113.7')
+    await failed.consume(key)
+
+    const ace = await app.container.make('ace')
+    ace.ui.switchMode('raw')
+    const command = await ace.create(SentinelResetLimits, ['--ip', '203.0.113.7'])
+    await command.exec()
+    command.assertSucceeded()
+    assert.equal(await failed.remaining(key), 30)
   })
 })
