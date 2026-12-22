@@ -47,7 +47,8 @@ export async function protectLogin(sentinel: Sentinel, ctx: HttpContext, next: N
   const accounts = [...new Set(values.map(normalizeAccount).filter((value) => value !== undefined))]
   const account = accounts.at(0)
   // Where the database tells `Jane` from `jane`, they share a counter here:
-  // logging in to one must not wipe the failures on the other
+  // logging in to `Jane` must not wipe the failures on `jane`. The reverse
+  // stays possible (see the README)
   const isExact = values.length === 1 && String(values[0]).trim() === account
   if (config.rateLimit) {
     sentinel.checkField(ctx, 'login.accountField', config.accountField)

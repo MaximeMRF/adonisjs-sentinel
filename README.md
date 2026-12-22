@@ -60,7 +60,7 @@ router.post('/forgot-password', [PasswordsController, 'store']).use(middleware.s
 
 That's it. No change in your controllers or views. **Your login field is not `email`?** Set `login.accountField` (`'username'`, `'user.email'`...), or failed logins are only counted per IP. Same for the signup: set `signup.emailField`, or disposable emails are not detected, and `leakedPasswords.passwordField` if you turn that check on. The argument is type checked: `middleware.sentinel('logn')` does not compile.
 
-**Try it:** fail 6 logins with the same email. The 6th one logs `[Sentinel] COUNT login E_TOO_MANY_ATTEMPTS (would have blocked)`. With `SENTINEL_MODE=block` in `.env` and a restart, it is refused instead: a `429` for an API, a redirect back with the error for an HTML form. In the tests of your app, keep `SENTINEL_MODE=count` (`.env.test`), or a suite that logs in often gets blocked.
+**Try it:** fail 6 logins with the same email. The 6th one logs `[Sentinel] COUNT login E_TOO_MANY_ATTEMPTS (would have blocked)`. With `SENTINEL_MODE=block` in `.env` and a restart, it is refused instead: a `429` for an API, a redirect back with the error for an HTML form. In the tests of your app, keep `SENTINEL_MODE=count` (`.env.test`), or a suite that logs in often gets blocked. No line in the logs? Your controller probably redirects without flashing an error: see `isSuccessful` in [Login](#login).
 
 ### Login
 
@@ -82,7 +82,7 @@ The account counter is scoped to the IP: someone typing wrong passwords for `jan
 
 The overall account counter (`maxAttemptsPerAccount`) slows down attacks spread over many IPs, but it is off by default: reaching it blocks the owner too, from every IP, and a login of the owner does not reset it. Anyone with enough IPs could then keep an account locked. Turn it on with a high value (`maxAttemptsPerAccount: 50`) only if you accept that trade-off.
 
-An account is the text of the field, trimmed and in lower case. A successful login resets its counter for that IP. Typed with capitals (`Jane@x.com`), it only gives its own point back, and the earlier failures stay until the window ends: in some databases, `Jane@x.com` and `jane@x.com` are two accounts. When your app finds one account under several spellings, each one has its own counter, and only the counter per IP limits them together. It happens with `normalizeEmail()` (`j.doe@gmail.com` is `jdoe@gmail.com`), and with MySQL, which ignores accents by default (`jané` is `jane`): a login validator that only accepts ASCII emails, or a `_bin` collation on the column, closes the second case.
+An account is the text of the field, trimmed and in lower case. A successful login resets its counter for that IP. Typed with capitals (`Jane@x.com`), it only gives its own point back, and the earlier failures stay until the window ends: in some databases, `Jane@x.com` and `jane@x.com` are two accounts. There, the owner of `jane@x.com` can still reset the counter they share, and only the counter per IP limits the attempts on `Jane@x.com`: store emails in lower case. When your app finds one account under several spellings, each one has its own counter, and only the counter per IP limits them together. It happens with `normalizeEmail()` (`j.doe@gmail.com` is `jdoe@gmail.com`), and with MySQL, which ignores accents by default (`jané` is `jane`): a login validator that only accepts ASCII emails, or a `_bin` collation on the column, closes the second case.
 
 `false` turns a counter off. Already rate limiting your login yourself? `login: { rateLimit: false }` keeps only the device counter of the browser client, when `maxAttemptsPerDevice` is set.
 
@@ -308,7 +308,7 @@ A few things to know:
 - **A config, not a patch.** `reload({ mode: 'block' })` puts every other option back to its default. Pass the whole config, or let `reload()` ask the `configProvider`.
 - **Boot needs the source.** The `configProvider` runs at boot: if your config server is down, the app does not start. Catch the error in the provider and return a fallback config if that is not what you want.
 - **One process, one config.** With several instances (pods, PM2 cluster), each one must call `reload()`, for example on a Redis pub/sub message. Until they all have, they may apply different limits.
-- **A failure is thrown and logged** (`warn`, event `reload_failed`), and the previous config stays. The log only names an error of your source (`ECONNREFUSED`...), whose message could hold a token: catch what `reload()` throws to get it whole. A source that does not answer within 10 seconds is a failure.
+- **A failure is thrown and logged** (`warn`, event `reload_failed`), and the previous config stays. The log only names an error of your source (`ECONNREFUSED`...), whose message could hold a token: catch what `reload()` throws to get it whole. In a timer or an event listener, call it as above, or catch the error: an `await` that nobody catches stops the process. A source that does not answer within 10 seconds is a failure.
 - **Going from `block` to `count` is logged** (`warn`, event `reload_relaxed`): a source that lost its `mode` would otherwise turn the protection off without a word.
 - Calls run one after the other, so the last call wins.
 
@@ -545,7 +545,7 @@ When the limiter store fails (Redis or the database down, a timeout), Sentinel c
 During the outage:
 
 - the counters are kept per process: behind 3 replicas, a client gets 3 budgets;
-- they start from zero at both ends of the outage;
+- they start from zero when the outage begins. When Redis is back, it may also run the commands that waited: an IP shared by many people can then stay blocked until its block ends (`sentinel:reset-limits` frees it);
 - a browser token could be replayed once per process.
 
 Updates made after the response (points given back on success) never turn into a `500`: a failure is logged. The beacon goes on without its rate limit if even the memory fails. `sentinel:reset-limits` asks the store itself and fails when it is down (with a Redis that never stops reconnecting, as below, stop it with Ctrl+C): it runs in its own process, which cannot reach the memory of the server. With the `memory` store, there is nothing to fall back to.
