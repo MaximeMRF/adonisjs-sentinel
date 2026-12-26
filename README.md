@@ -691,7 +691,7 @@ The client collects the signals of [FPScanner](https://github.com/antoinevastel/
 
 Only `high` rules block (webdriver, CDP, Playwright, Selenium, context mismatches...). `low` and `medium` ones (SwiftShader, UTC timezone, 800x600 screen, more than 70 CPU threads, AI agent...) are only reported in `ctx.sentinel.fingerprint.detections` for your own scoring.
 
-A rule that blocks real users of your app can be ignored with `fingerprint.ignoreRules`, for instance `['hasCDP']` when your users keep DevTools open, which counts as CDP. The rule is still reported in `detections` and in the [evidence](#logging), it just never blocks.
+A rule that blocks real users of your app can be ignored with `fingerprint.ignoreRules`, for instance `['hasCDP']` when your users keep DevTools open or let an AI agent read the console, which both count as CDP. `hasCDP` then stops blocking bots driven over CDP too, unless another rule catches them. The rule is still reported in `detections` and in the [evidence](#logging), it just never blocks.
 
 On the server, the `reason` of the error and of the match tells what failed: `E_FP_TOKEN_MISSING`, `E_FP_TOKEN_INVALID`, `E_FP_TOKEN_EXPIRED`, `E_FP_TOKEN_REPLAYED` or `E_BOT_DETECTED` (the rules that matched are in `ctx.sentinel.matches[].details.detections`). The client only gets `E_REQUEST_BLOCKED`. The token is compressed (~2.5 KB) to fit in a header behind nginx.
 
@@ -701,7 +701,7 @@ On the server, the `reason` of the error and of the match tells what failed: `E_
 
 - **Attacks spread over many IPs.** Credential stuffing over residential proxies (one attempt per account, one IP per attempt) gets through any limit per IP or per account. Telling bots apart takes the [browser client](#browser-client-opt-in).
 - **A bot built against Sentinel.** The browser check runs on signals sent by the browser: someone who reads your bundle can forge clean ones. The counter per device (off by default) follows a naive bot across IPs and accounts, not one that changes its fingerprint.
-- **AI agents in a real browser.** The ones built on Playwright or Puppeteer are caught like any automated browser. An agent that drives a real browser through an extension looks like a human. Only Claude in Chrome is recognized, by the element its extension adds to the page (checked on version 1.0.117, an update can break it). It is reported as `aiAgent` and never blocks, as it may act for a real user. The others are not detected yet.
+- **AI agents in a real browser.** The ones built on Playwright or Puppeteer are caught like any automated browser. An agent that drives a real browser through an extension looks like a human. Only Claude in Chrome is recognized, by the element its extension adds to the page (checked on version 1.0.117, an update can break it). It is reported as `aiAgent`, a rule that never blocks, as the agent may act for a real user. The element can show up a few seconds after the page load, so an early token can miss it. Another rule can still block the agent: once Claude in Chrome reads the console of the page, `hasCDP` matches, even after a reload of the tab. Clicking, typing and reading the page did not trigger it in our test. The others are not detected yet.
 
 Without the browser client, Sentinel is rate limiting you could build yourself with [`@adonisjs/limiter`](https://docs.adonisjs.com/guides/security/rate-limiting). It saves you the details: parallel bursts cannot slip through, IPv6 is counted per `/64`, and an account is not locked from another IP (with the default counters).
 
