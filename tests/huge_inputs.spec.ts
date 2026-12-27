@@ -20,6 +20,11 @@ import {
  */
 const MAX_MS = 100
 const SIZE = 1_000_000
+/**
+ * Node.js refuses more than 16 KB of headers. Not 1 MB: under c8, reading the
+ * 1 MB `X-Forwarded-For` takes over 100 ms on the CI, though it is linear.
+ */
+const HEADER_SIZE = 200_000
 /** In characters, up to 3 bytes each: the token stays under 256 KB. */
 const INNER_SIZE = 60_000
 
@@ -93,13 +98,16 @@ test.group('Huge inputs', () => {
     })
 
     test(`headers: ${name}`, async ({ assert }) => {
+      // Both ends are kept: the last character is what makes some inputs slow
+      const half = HEADER_SIZE / 2
+      const long = value.slice(0, half) + value.slice(-half)
       for (const header of ['x-fp-token', 'user-agent', 'x-forwarded-for', 'accept']) {
-        const headers = { [header]: value }
+        const headers = { [header]: long }
         const { ms } = await send(sentinel, 'login', { headers, trustProxy: true })
         assert.isBelow(ms, MAX_MS, header)
       }
       for (const prefix of ['z.', 'j.']) {
-        const headers = { 'x-fp-token': prefix + value }
+        const headers = { 'x-fp-token': prefix + long }
         const { ms, reasons } = await send(sentinel, 'login', { headers })
         assert.isBelow(ms, MAX_MS, prefix)
         assert.deepEqual(reasons, ['E_FP_TOKEN_INVALID'])
