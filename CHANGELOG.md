@@ -3,7 +3,7 @@
 The versions follow [Semantic Versioning](https://semver.org). During `0.x`, a
 minor version may contain breaking changes.
 
-## 0.2.0-beta.1 (2026-12-22)
+## 0.2.0-beta.1 (2026-12-27)
 
 **Upgrading from 0.1:** nothing to change if your config is valid. The new options are
 off by default, and `config/sentinel.ts` is not rewritten: copy the ones you want from
