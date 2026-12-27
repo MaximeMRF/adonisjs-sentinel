@@ -61,6 +61,8 @@ export function createContext(
     ip?: string
     body?: Record<string, unknown>
     headers?: Record<string, string>
+    /** Reads the IP from `X-Forwarded-For`, as behind a trusted proxy. */
+    trustProxy?: boolean
   } = {}
 ): HttpContext {
   const req = new IncomingMessage(new Socket())
@@ -68,7 +70,9 @@ export function createContext(
   req.headers = { ...options.headers }
   const res = new ServerResponse(req)
 
-  const request = new RequestFactory().merge({ req, res }).create()
+  const request = new RequestFactory()
+    .merge({ req, res, ...(options.trustProxy ? { config: { trustProxy: () => true } } : {}) })
+    .create()
   const response = new ResponseFactory().merge({ req, res }).create()
   const ctx = new HttpContextFactory().merge({ request, response }).create()
   ctx.request.updateBody(options.body ?? {})

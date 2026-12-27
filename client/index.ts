@@ -60,8 +60,8 @@ export interface SentinelClientOptions {
   /**
    * Route of your app protected by `middleware.sentinel('challenge')`
    * (`/_sentinel/challenge`). Set, the client asks it for a challenge before each
-   * token. Without an answer in half of `timeoutMs`, the token goes without one:
-   * the server decides. Needs `fingerprint.challenge.enabled` on the server.
+   * token. Without an answer just before `timeoutMs`, the token goes without
+   * one: the server decides. Needs `fingerprint.challenge.enabled` on the server.
    */
   challengeUrl?: string
 }
@@ -103,6 +103,9 @@ export interface SentinelClient {
    */
   beacon(url?: string): Promise<void>
 }
+
+/** Kept from `timeoutMs` to build the token once the challenge route gave up. */
+const ENCODING_MARGIN_MS = 300
 
 /** 128 random bits, hex encoded. */
 function createNonce(): string {
@@ -179,7 +182,7 @@ export function createSentinel(options: SentinelClientOptions): SentinelClient {
   async function buildChallengedToken(url: string): Promise<string> {
     const [content, challenge] = await Promise.all([
       payload(),
-      challengeRequest(url, timeoutMs / 2),
+      challengeRequest(url, Math.max(timeoutMs - ENCODING_MARGIN_MS, timeoutMs / 2)),
     ])
     return encryptPayload({ ...content, ...challenge }, key)
   }

@@ -21,10 +21,15 @@ minor version may contain breaking changes.
   `E_FP_CHALLENGE_MISSING`, `E_FP_CHALLENGE_INVALID`, `E_FP_CHALLENGE_EXPIRED`.
 - `ipMismatch` rule (`medium`, never blocks): the challenge was given to another IP.
 
+### Fixed
+
+- A browser token already used can no longer be accepted once more after `reload()`
+  switches the browser check from `count` to `block`.
+
 ### Tests
 
-- Every value a client controls is sent far too big (1 MB) and must be handled in less
-  than 100 ms.
+- Oversized values (200 KB and 1 MB) in the form fields, the headers and the browser
+  token must be handled in less than 100 ms.
 
 ## 0.2.0-beta.1 (2026-12-27)
 

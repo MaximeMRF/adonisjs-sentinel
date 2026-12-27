@@ -35,7 +35,11 @@ function withChallenge(challenge: ChallengeInput = {}, config: SentinelConfigInp
 }
 
 /** Asks the challenge route, as the client does. */
-async function ask(sentinel: Sentinel, ip = IP, headers: Record<string, string> = {}) {
+async function ask(
+  sentinel: Sentinel,
+  ip = IP,
+  headers: Record<string, string> = { 'x-sentinel-challenge': '1' }
+) {
   const ctx = createContext({ ip, headers })
   const logs = captureLogs(ctx)
   const reached = await run(protect(sentinel, 'challenge'), ctx)
@@ -198,6 +202,27 @@ test.group('Challenge | route', () => {
     assert.equal(logs[0].fields.sentinel.mode, 'count')
   })
 
+  test('a request another site could send is refused and not counted', async ({ assert }) => {
+    const sentinel = withChallenge({ maxPerIp: 1 })
+    for (let i = 0; i < 5; i++) {
+      const { ctx, body, logs } = await ask(sentinel, IP, { 'sec-fetch-site': 'cross-site' })
+      assert.equal(ctx.response.getStatus(), 400)
+      assert.notExists(body)
+      assert.lengthOf(logs, 0)
+    }
+    assert.equal(await statusOf(sentinel), 200)
+  })
+
+  test('a login takes one point from each counter', async ({ assert }) => {
+    const sentinel = withChallenge()
+    assert.isTrue(await outcome(sentinel, await challengeOf(sentinel)))
+
+    const left = (name: string, limits: any) =>
+      sentinel.limiter(limits).remaining(sentinel.limiterKey('fingerprint', 'block', name, IP))
+    assert.equal(await left('challenge-ip', sentinel.challengeLimits()), 119)
+    assert.equal(await left('ip', sentinel.tokenLimits()), 29)
+  })
+
   test('skipped requests get a challenge and are not counted', async ({ assert }) => {
     const sentinel = withChallenge({ maxPerIp: 1 }, { skip: () => true })
     await ask(sentinel)
@@ -207,7 +232,7 @@ test.group('Challenge | route', () => {
 
   test('the limit can be turned off', async ({ assert }) => {
     const sentinel = withChallenge({ maxPerIp: false })
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 130; i++) {
       assert.equal(await statusOf(sentinel), 200)
     }
   })
@@ -454,6 +479,15 @@ test.group('Challenge | config', () => {
     const sentinel = build({})
     await assert.rejects(() => sentinel.reload({ fingerprint }), /needs the APP_KEY/)
     assert.isFalse(sentinel.challengeEnabled)
+  })
+
+  test('a used challenge stays used when reload() starts blocking', async ({ assert }) => {
+    const sentinel = build({ mode: 'count', fingerprint }, APP_KEY)
+    ;(sentinel as any).logger = { warn: () => {} }
+    const body = await challengeOf(sentinel)
+    assert.isTrue(await outcome(sentinel, body))
+    await sentinel.reload({ mode: 'block', fingerprint })
+    assert.equal(await outcome(sentinel, body), 'E_FP_TOKEN_REPLAYED')
   })
 
   test('reload turns the challenge on, and warns when it stops blocking', async ({ assert }) => {

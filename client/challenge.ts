@@ -14,7 +14,8 @@ async function fetchChallenge(
   signal: AbortSignal
 ): Promise<ServerChallenge | undefined> {
   const response = await fetch(url, {
-    headers: { accept: 'application/json' },
+    // The server refuses the requests without it: another site cannot send it
+    headers: { 'accept': 'application/json', 'x-sentinel-challenge': '1' },
     cache: 'no-store',
     signal,
   })

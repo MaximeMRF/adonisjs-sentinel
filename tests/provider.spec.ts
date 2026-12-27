@@ -147,7 +147,7 @@ test.group('Provider', () => {
     const command = await ace.create(SentinelResetLimits, ['--ip', '203.0.113.7'])
     await command.exec()
     command.assertSucceeded()
-    assert.equal(await limiter.remaining(key), 30)
+    assert.equal(await limiter.remaining(key), 120)
   })
 
   test('sentinel:reset-limits unblocks an IP without touching other keys', async ({

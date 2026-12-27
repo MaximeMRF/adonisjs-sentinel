@@ -938,11 +938,14 @@ export class Sentinel {
    * kept as long as its token could pass the age check, from a clock
    * `clockSkewMs` ahead to one `clockSkewMs` behind, or as its challenge.
    *
+   * The key has no mode, unlike the counters: a used token must stay used when
+   * `reload()` switches from `count` to `block`.
+   *
    * `increment()` and not `consume()`: a replayed token is not a rate
    * limit, so it must not emit the "limit:exceeded" event of the app.
    * The increment is atomic, the second use reads 2.
    */
-  protected async claimNonce(mode: SentinelMode, nonce: string): Promise<boolean> {
+  protected async claimNonce(nonce: string): Promise<boolean> {
     const { maxAgeMs, clockSkewMs, challenge } = this.config.fingerprint
     const tokenWindow = maxAgeMs + 2 * clockSkewMs
     // Both windows, whatever the token: in `count` mode, one whose challenge
@@ -953,7 +956,7 @@ export class Sentinel {
       duration: Math.ceil(Math.max(tokenWindow, challengeWindow) / 1000),
     }
     const response = await this.limiter(options).increment(
-      this.limiterKey('fingerprint', mode, 'nonce', nonce)
+      ['sentinel', 'fingerprint', 'nonce', nonce].join(':')
     )
     return response.consumed <= 1
   }
@@ -1081,7 +1084,7 @@ export class Sentinel {
     }
 
     // Anti-replay: each token is accepted once
-    if (!(await this.claimNonce(this.modeFor('fingerprint'), payload.nonce))) {
+    if (!(await this.claimNonce(payload.nonce))) {
       return this.enforce(
         ctx,
         'fingerprint',

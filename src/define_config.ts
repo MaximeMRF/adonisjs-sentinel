@@ -51,7 +51,8 @@ const DEFAULTS: SentinelConfig = {
     challenge: {
       enabled: false,
       maxAgeMs: 120_000,
-      maxPerIp: 30,
+      // Above maxTokensPerIp: the client may ask for more than it uses
+      maxPerIp: 120,
     },
   },
   beacon: {

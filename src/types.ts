@@ -183,7 +183,7 @@ export interface SentinelConfig {
       maxAgeMs: number
       /**
        * Challenges given per IP address (IPv6 per /64), with the durations of
-       * `fingerprint`. `false` turns the limit off. @default 30
+       * `fingerprint`. `false` turns the limit off. @default 120
        */
       maxPerIp: number | false
     }

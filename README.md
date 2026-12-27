@@ -248,7 +248,7 @@ export default defineConfig({
       enabled: false, // needs a route, see Signed challenge
       // mode: 'count', // defaults to the mode of fingerprint
       maxAgeMs: 120_000,
-      maxPerIp: 30, // per minute, see Bigger apps
+      maxPerIp: 120, // per minute, see Bigger apps
     },
   },
   beacon: {
@@ -338,7 +338,7 @@ The limits per IP suit a small or medium app. Behind one IPv4 there may be an of
 | Option                           | Default   | Counts, per IP (IPv6 per `/64`)                                       |
 | -------------------------------- | --------- | --------------------------------------------------------------------- |
 | `fingerprint.maxTokensPerIp`     | 30/min    | Browser tokens on every protected route but the beacon, successes too |
-| `fingerprint.challenge.maxPerIp` | 30/min    | Challenges, one per token when turned on                              |
+| `fingerprint.challenge.maxPerIp` | 120/min   | Challenges, one per token the client builds                           |
 | `beacon.maxPerIp`                | 30/min    | Beacons, one per page load                                            |
 | `login.maxAttemptsPerIp`         | 50/15 min | Failed logins                                                         |
 | `signup.maxSignupsPerIp`         | 10/hour   | Successful signups                                                    |
@@ -668,10 +668,13 @@ The client asks for a challenge before each token: one more round trip when a fo
 
 **Start with `mode: 'count'`, even when `fingerprint` is in `block`.** Browsers still running your previous bundle send no challenge. They are logged with the reason `E_FP_CHALLENGE_MISSING` and go through the checks above as before. Once these lines are gone, remove the `mode`: it then follows the one of `fingerprint`. A challenge in `block` stops nothing while `fingerprint` itself is in `count`, since a script can send no token at all.
 
-- **When the route fails** (down, `429`, no answer in half of `timeoutMs`), the client sends its token without a challenge and prints a warning in the console. In `count` the login goes on, in `block` it is refused.
-- **The route is limited per IP** (IPv6 per /64): 30 challenges per minute (`maxPerIp`), with the `windowDuration` and `blockDuration` of `fingerprint`. Raise it together with `maxTokensPerIp`.
+- **When the route fails** (down, `429`, no answer just before `timeoutMs`), the client sends its token without a challenge and prints a warning in the console. In `count` the login goes on, in `block` it is refused.
+- **The route is limited per IP** (IPv6 per /64): 120 challenges per minute (`maxPerIp`), with the `windowDuration` and `blockDuration` of `fingerprint`. Keep it above `maxTokensPerIp`.
+- **With Inertia, use `only`.** By default, `installInertia` builds a token, so asks for a challenge, for every request that changes something, even on routes Sentinel does not protect. An app that saves drafts often would use up the challenges of an office: [pick the protected routes](#inertia) instead.
+- **Only the client of Sentinel can call it**: a request without the `x-sentinel-challenge` header gets a `400` and is not counted, so another site cannot use up the challenges of your visitors. If your API is on another origin, allow this header in `config/cors.ts`, next to `x-fp-token`.
 - **A change of IP** between the challenge and the token is reported as `ipMismatch` (`medium`, never blocks): it happens to real people, from wifi to 4G or from IPv6 to IPv4.
-- **It is signed with your `APP_KEY`**: the app does not boot without one. Nothing is stored when a challenge is given, and all the servers of your app must share the key and have their clocks in sync (5 seconds are tolerated).
+- **It is signed with your `APP_KEY`**: the app does not boot without one. A challenge is not stored when it is given (only the counter per IP is), and all the servers of your app must share the key and have their clocks in sync (5 seconds are tolerated).
+- **Long uploads.** The challenge is read once the whole body arrived: if a signup form sends big files on a slow connection, raise `maxAgeMs`.
 - **Do not put the route behind a cache.** The answer is sent with `Cache-Control: no-store`: a CDN that ignores it would give the same challenge to several visitors, and only the first one would get in.
 
 A script can still ask for one challenge per attempt and attach a stolen fingerprint to it. It then has to go through your server each time, where it is seen and limited: the challenge raises the cost of an attack, it does not prove a human. The beacon asks for no challenge, as it never blocks.

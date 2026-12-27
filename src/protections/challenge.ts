@@ -3,8 +3,15 @@ import { E_TOO_MANY_ATTEMPTS } from '../errors.js'
 import type { Sentinel } from '../sentinel.js'
 
 /**
+ * Sent by the browser client. Another site cannot add a header to a request
+ * unless the CORS config of the app lets it: without this check, a page with
+ * 200 `<img>` of this route would use up the challenges of its visitors.
+ */
+export const CHALLENGE_HEADER = 'x-sentinel-challenge'
+
+/**
  * Challenge route: gives the browser client the signed ticket it puts in its
- * next token. Nothing is stored here, a flood only costs an HMAC.
+ * next token. The challenge is not stored, only a counter per IP.
  *
  * Answers a bare 429 above the limit, like the beacon: nothing is flashed to
  * the session of a real visitor. The client then sends its token without a
@@ -16,6 +23,11 @@ export async function protectChallenge(sentinel: Sentinel, ctx: HttpContext) {
 
   if (!sentinel.challengeEnabled) {
     return ctx.response.noContent()
+  }
+
+  // Before the counter: such a request must cost nothing to the visitor
+  if (!ctx.request.header(CHALLENGE_HEADER)) {
+    return ctx.response.status(400)
   }
 
   const ip = sentinel.ipIdentity(ctx.request.ip())

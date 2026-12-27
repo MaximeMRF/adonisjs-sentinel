@@ -96,7 +96,7 @@ const sentinelConfig = defineConfig({
       // Only logs. Remove this line once your logs show no E_FP_CHALLENGE_MISSING
       mode: 'count',
       maxAgeMs: 120_000,
-      maxPerIp: 30,
+      maxPerIp: 120,
     },
   },
 

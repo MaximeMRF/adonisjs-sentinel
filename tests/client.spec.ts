@@ -6,7 +6,7 @@ import { agents } from '../client/agents.js'
 import { encryptPayload } from '../client/token.js'
 import { SUMMARIZER_TIMEOUT_MS, ai } from '../client/fpscanner/signals/ai.js'
 import { multimediaDevices } from '../client/fpscanner/signals/multimediaDevices.js'
-import { detectBot, parseFingerprint } from '../src/fingerprint.js'
+import { decryptFingerprint, detectBot, parseFingerprint } from '../src/fingerprint.js'
 import {
   KEY,
   USER_AGENT,
@@ -256,12 +256,56 @@ test.group('Browser client | challenge', (group) => {
     assert.isTrue(requests[0].init.signal!.aborted)
   })
 
+  test('createSentinel puts the challenge in its tokens, not in the beacon', async ({
+    assert,
+    cleanup,
+  }) => {
+    const names = ['document', 'location'] as const
+    const original = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
+    const define = (name: string, value: unknown) =>
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    define('document', { readyState: 'complete', cookie: '' })
+    define('location', { pathname: '/login' })
+    cleanup(() => {
+      for (const [i, name] of names.entries()) {
+        if (original[i]) Object.defineProperty(globalThis, name, original[i])
+        else delete (globalThis as any)[name]
+      }
+    })
+    const read = (token: string) => JSON.parse(decryptFingerprint(token, KEY))
+    const nonce = 'c'.repeat(32)
+    answer(() => Response.json({ challenge: 'v1.a.b', nonce }))
+
+    const client = createSentinel({ key: KEY, challengeUrl: '/_sentinel/challenge' })
+    const headers = await client.headers()
+    assert.containSubset(read(headers['x-fp-token']), { challenge: 'v1.a.b', nonce })
+    assert.deepEqual(
+      requests.map(({ url }) => url),
+      ['/_sentinel/challenge']
+    )
+
+    await client.beacon('/_sentinel')
+    assert.equal(requests[1].url, '/_sentinel')
+    const beacon = new Headers(requests[1].init.headers).get('x-fp-token')!
+    assert.notProperty(read(beacon), 'challenge')
+
+    // Without the option: no request, no challenge
+    const plain = read(await createSentinel({ key: KEY }).token())
+    assert.notProperty(plain, 'challenge')
+    assert.lengthOf(requests, 2)
+
+    // A route that never answers: the token still leaves in time, without it
+    answer(() => new Promise<Response>(() => {}))
+    const slow = createSentinel({ key: KEY, challengeUrl: '/slow', timeoutMs: 1000 })
+    assert.notProperty(read(await slow.token()), 'challenge')
+  })
+
   test('the server accepts the token built with its challenge', async ({ assert }) => {
     const server = serverSentinel({
       fingerprint: { enabled: true, encryptionKey: KEY, challenge: { enabled: true } },
     })
-    answer(async () => {
-      const ctx = createContext()
+    answer(async (init) => {
+      const ctx = createContext({ headers: init.headers as Record<string, string> })
       await run(protect(server, 'challenge'), ctx)
       return Response.json(ctx.response.getBody())
     })
