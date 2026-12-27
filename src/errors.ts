@@ -176,7 +176,8 @@ export class BotDetectedException extends SentinelException {
     message = 'Browser verification failed',
     /**
      * E_FP_TOKEN_MISSING, E_FP_TOKEN_INVALID, E_FP_TOKEN_EXPIRED,
-     * E_FP_TOKEN_REPLAYED or E_BOT_DETECTED. Never sent to the client.
+     * E_FP_TOKEN_REPLAYED, E_FP_CHALLENGE_MISSING, E_FP_CHALLENGE_INVALID,
+     * E_FP_CHALLENGE_EXPIRED or E_BOT_DETECTED. Never sent to the client.
      */
     public reason = 'E_BOT_DETECTED'
   ) {

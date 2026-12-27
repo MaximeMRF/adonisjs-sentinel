@@ -59,7 +59,7 @@ test.group('defineConfig', () => {
       skip: () => false,
       login: { mode: 'count', isSuccessful: () => true },
       signup: { mode: 'count', isSuccessful: () => true },
-      fingerprint: { mode: 'count' },
+      fingerprint: { mode: 'count', challenge: { enabled: true, mode: 'block' } },
       beacon: { mode: 'count' },
       leakedPasswords: { mode: 'count', check: () => 0 },
       logging: { hashKey: 'key' },
@@ -72,6 +72,7 @@ test.group('defineConfig', () => {
     const config = defineConfig({
       mode: undefined,
       login: { rateLimit: undefined, accountField: undefined, maxAttemptsPerIp: undefined },
+      fingerprint: { challenge: { maxAgeMs: undefined } },
     })
     assert.deepEqual(config, defineConfig())
   })
@@ -84,6 +85,19 @@ test.group('defineConfig', () => {
       [{ login: { accountField: '' } }, /login\.accountField/],
       [{ signup: { emailField: null } }, /signup\.emailField/],
       [{ fingerprint: { maxAgeMs: Number.NaN } }, /fingerprint\.maxAgeMs/],
+      [{ fingerprint: { challenge: true } }, /fingerprint\.challenge must be an object/],
+      [{ fingerprint: { challenge: null } }, /fingerprint\.challenge must be an object/],
+      [
+        { fingerprint: { challenge: { enable: true } } },
+        /unknown option fingerprint\.challenge\.enable\b/,
+      ],
+      [
+        { fingerprint: { challenge: { enabled: 'yes' } } },
+        /challenge\.enabled must be true or false/,
+      ],
+      [{ fingerprint: { challenge: { mode: 'Block' } } }, /challenge\.mode must be/],
+      [{ fingerprint: { challenge: { maxAgeMs: 120 } } }, /challenge\.maxAgeMs .* 1000 or more/],
+      [{ fingerprint: { challenge: { maxPerIp: 0 } } }, /challenge\.maxPerIp must be an integer/],
       [{ skip: true }, /skip must be a function/],
       [{ login: { maxAttemptsPerIp: '20' } }, /maxAttemptsPerIp .* not "20" \(string\)/],
       [{ leakedPasswords: true }, /leakedPasswords must be an object/],
@@ -110,6 +124,8 @@ test.group('defineConfig', () => {
 
   test('does not share sections between configs', ({ assert }) => {
     defineConfig().login.maxAttemptsPerIp = 1
+    defineConfig().fingerprint.challenge.enabled = true
+    assert.isFalse(defineConfig().fingerprint.challenge.enabled)
     assert.equal(defineConfig().login.maxAttemptsPerIp, 50)
   })
 

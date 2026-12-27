@@ -14,16 +14,29 @@ export default class SentinelProvider {
   constructor(protected app: ApplicationService) {}
 
   /**
-   * Key of the account hash of the logs: `logging.hashKey`, else the
-   * `appKey` of config/app.ts (v6), else the `APP_KEY` env variable (v7,
-   * where the key moved to config/encryption.ts). Secrets are released.
+   * Key of the app, which signs the challenges: the `appKey` of config/app.ts
+   * (v6), else the `APP_KEY` env variable (v7, where the key moved to
+   * config/encryption.ts).
    */
-  protected logKey(config: SentinelConfig): string | undefined {
-    const candidates: unknown[] = [
-      config.logging.hashKey,
+  protected appKey(): string | undefined {
+    return this.firstKey([
       this.app.config.get<unknown>('app.appKey', undefined),
       process.env.APP_KEY,
-    ]
+    ])
+  }
+
+  /**
+   * Key of the account hash of the logs: `logging.hashKey`, else the key of
+   * the app.
+   */
+  protected logKey(config: SentinelConfig): string | undefined {
+    return this.firstKey([config.logging.hashKey, this.appKey()])
+  }
+
+  /**
+   * First key that is set. Secrets are released.
+   */
+  protected firstKey(candidates: unknown[]): string | undefined {
     for (const candidate of candidates) {
       const value =
         typeof (candidate as any)?.release === 'function'
@@ -77,6 +90,7 @@ export default class SentinelProvider {
       }
       return new Sentinel(config, limiter, logger, logKey, {
         source,
+        appKey: this.appKey(),
         logKey: (next) => this.logKey(next),
         validate: (next) => {
           if (this.app.inProduction) {

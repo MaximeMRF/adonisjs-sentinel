@@ -6,6 +6,7 @@ import { LoggerFactory } from '@adonisjs/core/factories/logger'
 import { defineConfig as defineHttpConfig } from '@adonisjs/core/http'
 import { defineConfig as defineLimiterConfig, stores } from '@adonisjs/limiter'
 import SentinelResetLimits from '../commands/sentinel_reset_limits.js'
+import { deriveChallengeKey, verifyChallenge } from '../src/challenge.js'
 import { DEFAULT_FINGERPRINT_KEY, defineConfig } from '../src/define_config.js'
 import { Sentinel } from '../src/sentinel.js'
 import type { SentinelConfigInput } from '../src/types.js'
@@ -96,6 +97,57 @@ test.group('Provider', () => {
         }),
       /public sandbox key/
     )
+  })
+
+  test('challenges are signed with the APP_KEY, not with logging.hashKey', async ({
+    assert,
+    fs,
+    cleanup,
+  }) => {
+    const config: SentinelConfigInput = {
+      logging: { hashKey: 'a-key-for-the-logs' },
+      fingerprint: { enabled: true, encryptionKey: 'key', challenge: { enabled: true } },
+    }
+    const signedWith = async (key: string, app: Awaited<ReturnType<typeof createApp>>) => {
+      const sentinel = await app.container.make('sentinel')
+      const { challenge } = sentinel.issueChallenge('203.0.113.7')
+      return verifyChallenge(deriveChallengeKey(key), challenge, {
+        ip: '203.0.113.7',
+        maxAgeMs: 60_000,
+      }).valid
+    }
+
+    withAppKey(cleanup, 'key-of-the-env')
+    assert.isTrue(await signedWith('key-of-the-env', await createApp(fs.baseUrl, config)))
+    const v6 = await createApp(fs.baseUrl, config, { release: () => 'key-of-config-app' })
+    assert.isTrue(await signedWith('key-of-config-app', v6))
+  })
+
+  test('the app does not boot with challenges and no APP_KEY', async ({ assert, fs, cleanup }) => {
+    withAppKey(cleanup, undefined)
+    await assert.rejects(
+      () =>
+        createApp(fs.baseUrl, {
+          logging: { hashKey: 'a-key-for-the-logs' },
+          fingerprint: { enabled: true, encryptionKey: 'key', challenge: { enabled: true } },
+        }),
+      /needs the APP_KEY/
+    )
+  })
+
+  test('sentinel:reset-limits --ip clears the challenge counter', async ({ assert, fs }) => {
+    const app = await createApp(fs.baseUrl)
+    const sentinel = await app.container.make('sentinel')
+    const limiter = sentinel.limiter(sentinel.challengeLimits()!)
+    const key = sentinel.limiterKey('fingerprint', 'block', 'challenge-ip', '203.0.113.7')
+    await limiter.consume(key)
+
+    const ace = await app.container.make('ace')
+    ace.ui.switchMode('raw')
+    const command = await ace.create(SentinelResetLimits, ['--ip', '203.0.113.7'])
+    await command.exec()
+    command.assertSucceeded()
+    assert.equal(await limiter.remaining(key), 30)
   })
 
   test('sentinel:reset-limits unblocks an IP without touching other keys', async ({

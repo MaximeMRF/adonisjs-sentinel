@@ -48,6 +48,11 @@ const DEFAULTS: SentinelConfig = {
     maxTokensPerIp: 30,
     windowDuration: '1 min',
     blockDuration: '1 min',
+    challenge: {
+      enabled: false,
+      maxAgeMs: 120_000,
+      maxPerIp: 30,
+    },
   },
   beacon: {
     maxPerIp: 30,
@@ -78,6 +83,7 @@ const DETECTION_RULES: (keyof SentinelDetections)[] = [
   'userAgentMismatch',
   'incompleteSignals',
   'aiAgent',
+  'ipMismatch',
 ]
 
 type Section = Exclude<keyof SentinelConfig, 'mode' | 'limiterStore' | 'skip'>
@@ -122,6 +128,10 @@ function assertKnownOptions(config: SentinelConfigInput) {
     const known = [...Object.keys(DEFAULTS[section]), ...OPTIONAL[section]]
     check(`${section}.`, config[section], known)
   }
+  check('fingerprint.challenge.', config.fingerprint?.challenge, [
+    ...Object.keys(DEFAULTS.fingerprint.challenge),
+    'mode',
+  ])
 }
 
 /**
@@ -146,7 +156,10 @@ export function defineConfig(config: SentinelConfigInput = {}): SentinelConfig {
     skip: config.skip,
     login: withDefaults(DEFAULTS.login, config.login),
     signup: withDefaults(DEFAULTS.signup, config.signup),
-    fingerprint: withDefaults(DEFAULTS.fingerprint, config.fingerprint),
+    fingerprint: {
+      ...withDefaults(DEFAULTS.fingerprint, config.fingerprint as SentinelConfig['fingerprint']),
+      challenge: withDefaults(DEFAULTS.fingerprint.challenge, config.fingerprint?.challenge),
+    },
     beacon: withDefaults(DEFAULTS.beacon, config.beacon),
     leakedPasswords: withDefaults(DEFAULTS.leakedPasswords, config.leakedPasswords),
     logging: withDefaults(DEFAULTS.logging, config.logging),
@@ -213,6 +226,7 @@ function assertModes(config: SentinelConfig) {
     'login.mode': config.login.mode,
     'signup.mode': config.signup.mode,
     'fingerprint.mode': config.fingerprint.mode,
+    'fingerprint.challenge.mode': config.fingerprint.challenge.mode,
     'beacon.mode': config.beacon.mode,
     'leakedPasswords.mode': config.leakedPasswords.mode,
   }
@@ -237,6 +251,7 @@ function assertLimits({ login, signup, fingerprint, beacon }: SentinelConfig) {
     'signup.maxFailedSignupsPerIp': signup.maxFailedSignupsPerIp,
     'signup.maxSignupsPerDevice': signup.maxSignupsPerDevice,
     'fingerprint.maxTokensPerIp': fingerprint.maxTokensPerIp,
+    'fingerprint.challenge.maxPerIp': fingerprint.challenge.maxPerIp,
     'beacon.maxPerIp': beacon.maxPerIp,
   }
   for (const [name, limit] of Object.entries(limits)) {
@@ -264,6 +279,7 @@ function assertTypes({
     'login.rateLimit': login.rateLimit,
     'signup.blockDisposableEmails': signup.blockDisposableEmails,
     'fingerprint.enabled': fingerprint.enabled,
+    'fingerprint.challenge.enabled': fingerprint.challenge.enabled,
     'leakedPasswords.enabled': leakedPasswords.enabled,
     'logging.enabled': logging.enabled,
     'logging.evidence': logging.evidence,
@@ -322,6 +338,13 @@ function assertTypes({
     if (!Number.isSafeInteger(value) || value < 0) {
       throw new Error(`[Sentinel] ${name} must be a number of milliseconds, 0 or more`)
     }
+  }
+  // Below a second (120 meant as seconds...), real users would be refused
+  const { maxAgeMs } = fingerprint.challenge
+  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1000) {
+    throw new Error(
+      '[Sentinel] fingerprint.challenge.maxAgeMs must be a number of milliseconds, 1000 or more'
+    )
   }
 }
 

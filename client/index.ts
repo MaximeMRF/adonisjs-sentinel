@@ -28,9 +28,11 @@
 
 import type { FingerprintSignals } from '../src/fpscanner/types.js'
 import { agents } from './agents.js'
+import { challengeRequest } from './challenge.js'
 import { collectLiveSignals, collectSignals } from './fpscanner/collect.js'
 import { HEADER_NAME, encryptPayload, type SentinelPayload } from './token.js'
 import { formSubmitHandler } from './forms.js'
+import { withTimeout } from './timeout.js'
 import {
   inertiaRequestHandler,
   type InertiaHttpLike,
@@ -55,6 +57,13 @@ export interface SentinelClientOptions {
    * without one rather than never: the server decides. @default 3000
    */
   timeoutMs?: number
+  /**
+   * Route of your app protected by `middleware.sentinel('challenge')`
+   * (`/_sentinel/challenge`). Set, the client asks it for a challenge before each
+   * token. Without an answer in half of `timeoutMs`, the token goes without one:
+   * the server decides. Needs `fingerprint.challenge.enabled` on the server.
+   */
+  challengeUrl?: string
 }
 
 export interface SentinelClient {
@@ -113,15 +122,6 @@ export function readCookie(cookies: string, name: string): string | undefined {
   return undefined
 }
 
-/** Rejects when `promise` takes longer than `ms`. */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`no token after ${ms} ms`)), ms)
-  })
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
-}
-
 /** The iframe signal needs `document.body`. */
 function domReady(): Promise<void> {
   if (document.readyState !== 'loading') return Promise.resolve()
@@ -134,6 +134,7 @@ export function createSentinel(options: SentinelClientOptions): SentinelClient {
   const key = options.key
   const headerName = options.headerName ?? HEADER_NAME
   const timeoutMs = options.timeoutMs ?? 3000
+  const challengeUrl = options.challengeUrl
   if (!key) {
     // A build without the variable: no token, so the beacon would stay silent
     console.warn(
@@ -175,8 +176,16 @@ export function createSentinel(options: SentinelClientOptions): SentinelClient {
     return encryptPayload(await payload(), key)
   }
 
+  async function buildChallengedToken(url: string): Promise<string> {
+    const [content, challenge] = await Promise.all([
+      payload(),
+      challengeRequest(url, timeoutMs / 2),
+    ])
+    return encryptPayload({ ...content, ...challenge }, key)
+  }
+
   function token(): Promise<string> {
-    return withTimeout(buildToken(), timeoutMs)
+    return withTimeout(challengeUrl ? buildChallengedToken(challengeUrl) : buildToken(), timeoutMs)
   }
 
   async function headers(): Promise<Record<string, string>> {

@@ -3,6 +3,29 @@
 The versions follow [Semantic Versioning](https://semver.org). During `0.x`, a
 minor version may contain breaking changes.
 
+## Unreleased
+
+**Upgrading from 0.2:** nothing to change, the challenge is off by default.
+
+### Breaking
+
+- New member in an exported type: `ipMismatch` in `SentinelDetections`. Code that lists
+  every rule must handle it.
+
+### Added
+
+- Signed challenge (opt-in, `fingerprint.challenge.enabled`): the server dates and signs
+  a ticket that the browser client puts in its token, so tokens can no longer be prepared
+  ahead. Needs the route `middleware.sentinel('challenge')` and the `challengeUrl` option
+  of `createSentinel`. It has its own `mode`, to start in `count`. New reasons:
+  `E_FP_CHALLENGE_MISSING`, `E_FP_CHALLENGE_INVALID`, `E_FP_CHALLENGE_EXPIRED`.
+- `ipMismatch` rule (`medium`, never blocks): the challenge was given to another IP.
+
+### Tests
+
+- Every value a client controls is sent far too big (1 MB) and must be handled in less
+  than 100 ms.
+
 ## 0.2.0-beta.1 (2026-12-27)
 
 **Upgrading from 0.1:** nothing to change if your config is valid. The new options are

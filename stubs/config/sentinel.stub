@@ -6,7 +6,7 @@ import { defineConfig } from '@maximemrf/adonisjs-sentinel'
 
 /**
  * Every option is optional: the values below are the defaults,
- * except fingerprint.mode.
+ * except fingerprint.mode and fingerprint.challenge.mode.
  * Docs: https://github.com/MaximeMRF/adonisjs-sentinel
  */
 const sentinelConfig = defineConfig({
@@ -89,6 +89,15 @@ const sentinelConfig = defineConfig({
     maxTokensPerIp: 30,
     windowDuration: '1 min',
     blockDuration: '1 min',
+    // Tokens dated and signed by the server, so none can be prepared ahead. Needs
+    // the route middleware.sentinel('challenge') and challengeUrl in the client
+    challenge: {
+      enabled: false,
+      // Only logs. Remove this line once your logs show no E_FP_CHALLENGE_MISSING
+      mode: 'count',
+      maxAgeMs: 120_000,
+      maxPerIp: 30,
+    },
   },
 
   /**

@@ -21,6 +21,8 @@ export interface SentinelPayload {
   signals: FingerprintSignals
   /** AI agents found in the page. */
   agents: string[]
+  /** Challenge signed by the server. Its id is then the `nonce`. */
+  challenge?: string
 }
 
 export const HEADER_NAME = 'x-fp-token'

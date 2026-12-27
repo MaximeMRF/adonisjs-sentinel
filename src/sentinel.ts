@@ -7,6 +7,13 @@ import type { Limiter } from '@adonisjs/limiter'
 import { LimiterManager, stores } from '@adonisjs/limiter'
 import type { LimiterConsumptionOptions } from '@adonisjs/limiter/types'
 import { errors as limiterErrors } from '@adonisjs/limiter'
+import {
+  SERVER_CLOCK_DRIFT_MS,
+  deriveChallengeKey,
+  issueChallenge,
+  verifyChallenge,
+  type ChallengeFailure,
+} from './challenge.js'
 import { defineConfig } from './define_config.js'
 import { E_BOT_DETECTED, E_TOO_MANY_ATTEMPTS, SentinelException } from './errors.js'
 import { collectEvidence } from './evidence.js'
@@ -16,6 +23,7 @@ import { DisposableEmails } from './services/disposable_emails.js'
 import { LeakedPasswords } from './services/leaked_passwords.js'
 import { FallbackLimiter, type SentinelLimiter } from './fallback_limiter.js'
 import type {
+  FingerprintPayload,
   SentinelConfig,
   SentinelConfigInput,
   SentinelDetections,
@@ -126,12 +134,20 @@ export interface SentinelOptions {
   validate?: (config: SentinelConfig) => void
   /** Longest wait for `source` in `reload()`. @default 10000 */
   reloadTimeoutMs?: number
+  /** APP_KEY of the app. Signs the challenges, required when they are enabled. */
+  appKey?: string
 }
 
 const FIELD_CHECKS = {
   'login.accountField': 'failed logins are not counted per account',
   'signup.emailField': 'disposable emails are not detected',
   'leakedPasswords.passwordField': 'leaked passwords are not detected',
+}
+
+const CHALLENGE_REASONS: Record<ChallengeFailure, string> = {
+  missing: 'E_FP_CHALLENGE_MISSING',
+  invalid: 'E_FP_CHALLENGE_INVALID',
+  expired: 'E_FP_CHALLENGE_EXPIRED',
 }
 
 const RULES: SentinelRule[] = ['login', 'signup', 'fingerprint', 'beacon', 'leakedPasswords']
@@ -165,6 +181,7 @@ export class Sentinel {
   #configSource?: SentinelConfigSource
   #logKeyResolver?: (config: SentinelConfig) => string | undefined
   #configValidator?: (config: SentinelConfig) => void
+  #challengeKey?: Buffer
 
   constructor(
     config: SentinelConfig,
@@ -174,7 +191,9 @@ export class Sentinel {
     protected logKey?: string,
     options: SentinelOptions = {}
   ) {
+    this.#challengeKey = options.appKey ? deriveChallengeKey(options.appKey) : undefined
     this.#assertStore(config)
+    this.#assertChallengeKey(config)
     this.#config = config
     this.#configSource = options.source
     this.#logKeyResolver = options.logKey
@@ -241,6 +260,17 @@ export class Sentinel {
     }
   }
 
+  /**
+   * Without a secret of the server, anyone could sign a challenge.
+   */
+  #assertChallengeKey({ fingerprint }: SentinelConfig) {
+    if (fingerprint.enabled && fingerprint.challenge.enabled && !this.#challengeKey) {
+      throw new RuntimeException(
+        '[Sentinel] fingerprint.challenge needs the APP_KEY of the app to sign the challenges. Set it in .env ("node ace generate:key")'
+      )
+    }
+  }
+
   async #readSource(source: SentinelConfigSource): Promise<SentinelConfigInput> {
     const { promise: timeout, reject } = Promise.withResolvers<never>()
     const timer = setTimeout(
@@ -273,14 +303,22 @@ export class Sentinel {
     const next = defineConfig(nextInput)
     this.#configValidator?.(next)
     this.#assertStore(next)
+    this.#assertChallengeKey(next)
     const nextLogKey = this.#logKeyResolver ? this.#logKeyResolver(next) : this.logKey
     const nextLeakedPasswords = this.#createLeakedPasswords(next)
-    const relaxed = RULES.filter(
+    const relaxed: string[] = RULES.filter(
       (rule) =>
         this.#isOn(rule) &&
         this.modeFor(rule) === 'block' &&
         (next[rule].mode ?? next.mode) === 'count'
     )
+    if (
+      this.challengeEnabled &&
+      this.challengeMode === 'block' &&
+      (next.fingerprint.challenge.mode ?? next.fingerprint.mode ?? next.mode) === 'count'
+    ) {
+      relaxed.push('fingerprint.challenge')
+    }
     this.#config = next
     this.#leakedPasswords = nextLeakedPasswords
     this.logKey = nextLogKey
@@ -306,6 +344,27 @@ export class Sentinel {
    */
   modeFor(rule: SentinelRule): SentinelMode {
     return this.config[rule].mode ?? this.config.mode
+  }
+
+  get challengeEnabled(): boolean {
+    const { enabled, challenge } = this.config.fingerprint
+    return enabled && challenge.enabled
+  }
+
+  /**
+   * Mode of the challenge: its own, else the one of the browser check.
+   */
+  get challengeMode(): SentinelMode {
+    return this.config.fingerprint.challenge.mode ?? this.modeFor('fingerprint')
+  }
+
+  /**
+   * New challenge for an IP identity (see `ipIdentity`). Its id is the nonce
+   * of the token it goes in.
+   */
+  issueChallenge(ip: string): { challenge: string; id: string } {
+    // Checked with the config: a challenge is never enabled without a key
+    return issueChallenge(this.#challengeKey!, ip)
   }
 
   /**
@@ -408,6 +467,21 @@ export class Sentinel {
     }
     return {
       requests: config.maxTokensPerIp,
+      duration: config.windowDuration,
+      blockDuration: config.blockDuration,
+    }
+  }
+
+  /**
+   * Options of the challenge counter, undefined when it is turned off.
+   */
+  challengeLimits(): LimiterConsumptionOptions | undefined {
+    const config = this.config.fingerprint
+    if (config.challenge.maxPerIp === false) {
+      return undefined
+    }
+    return {
+      requests: config.challenge.maxPerIp,
       duration: config.windowDuration,
       blockDuration: config.blockDuration,
     }
@@ -731,16 +805,17 @@ export class Sentinel {
   /**
    * Applies a rule that matched. In `block` mode the error is thrown, in
    * `count` mode it is only recorded and the request goes on. Both are
-   * logged.
+   * logged. `ownMode` replaces the mode of the rule.
    */
   enforce(
     ctx: HttpContext,
     rule: SentinelRule,
     error: Exception,
-    details?: Record<string, unknown>
+    details?: Record<string, unknown>,
+    ownMode?: SentinelMode
   ): void {
     const observeOnly = this.state(ctx).observeOnly === true
-    const mode = observeOnly ? 'count' : this.modeFor(rule)
+    const mode = observeOnly ? 'count' : (ownMode ?? this.modeFor(rule))
     const match: SentinelMatch = {
       rule,
       code: error.code ?? 'E_SENTINEL',
@@ -774,11 +849,12 @@ export class Sentinel {
     ctx: HttpContext,
     rule: SentinelRule,
     counter: Counter,
-    amount = 1
+    amount = 1,
+    ownMode?: SentinelMode
   ): Promise<boolean> {
     try {
       await this.limiter(counter.options).consume(counter.key, amount, {
-        dryRun: this.modeFor(rule) === 'count',
+        dryRun: (ownMode ?? this.modeFor(rule)) === 'count',
       })
       return true
     } catch (error) {
@@ -786,10 +862,13 @@ export class Sentinel {
         throw error
       }
       const retryAfter = error.response.availableIn
-      this.enforce(ctx, rule, new E_TOO_MANY_ATTEMPTS(counter.message, retryAfter), {
-        ...counter.details,
-        retryAfter,
-      })
+      this.enforce(
+        ctx,
+        rule,
+        new E_TOO_MANY_ATTEMPTS(counter.message, retryAfter),
+        { ...counter.details, retryAfter },
+        ownMode
+      )
       return false
     }
   }
@@ -857,23 +936,61 @@ export class Sentinel {
   /**
    * Records a token nonce. False when it was already used: the nonce is
    * kept as long as its token could pass the age check, from a clock
-   * `clockSkewMs` ahead to one `clockSkewMs` behind.
+   * `clockSkewMs` ahead to one `clockSkewMs` behind, or as its challenge.
    *
    * `increment()` and not `consume()`: a replayed token is not a rate
    * limit, so it must not emit the "limit:exceeded" event of the app.
    * The increment is atomic, the second use reads 2.
    */
   protected async claimNonce(mode: SentinelMode, nonce: string): Promise<boolean> {
+    const { maxAgeMs, clockSkewMs, challenge } = this.config.fingerprint
+    const tokenWindow = maxAgeMs + 2 * clockSkewMs
+    // Both windows, whatever the token: in `count` mode, one whose challenge
+    // expired still goes through the check of its own age
+    const challengeWindow = challenge.enabled ? challenge.maxAgeMs + SERVER_CLOCK_DRIFT_MS : 0
     const options = {
       requests: 1,
-      duration: Math.ceil(
-        (this.config.fingerprint.maxAgeMs + 2 * this.config.fingerprint.clockSkewMs) / 1000
-      ),
+      duration: Math.ceil(Math.max(tokenWindow, challengeWindow) / 1000),
     }
     const response = await this.limiter(options).increment(
       this.limiterKey('fingerprint', mode, 'nonce', nonce)
     )
     return response.consumed <= 1
+  }
+
+  /**
+   * Checks the challenge of a token. Undefined when there is none to rely on:
+   * turned off, or refused in `count` mode. The token is then judged on its own
+   * clock, as without challenges.
+   */
+  #checkChallenge(
+    ctx: HttpContext,
+    payload: FingerprintPayload
+  ): { ipMatches: boolean } | undefined {
+    // The beacon only measures, its client asks for no challenge
+    if (!this.challengeEnabled || this.state(ctx).observeOnly) {
+      return undefined
+    }
+    const result = verifyChallenge(this.#challengeKey!, payload.challenge, {
+      ip: this.ipIdentity(ctx.request.ip()),
+      maxAgeMs: this.config.fingerprint.challenge.maxAgeMs,
+    })
+    // The nonce is what the store accepts once: another one than the id would
+    // let a single challenge serve many tokens
+    if (result.valid && result.id === payload.nonce) {
+      return result
+    }
+    const { failure, ageMs } = result.valid
+      ? { failure: 'invalid' as const, ageMs: undefined }
+      : result
+    this.enforce(
+      ctx,
+      'fingerprint',
+      new E_BOT_DETECTED('Browser verification failed', CHALLENGE_REASONS[failure]),
+      ageMs === undefined ? undefined : { ageMs },
+      this.challengeMode
+    )
+    return undefined
   }
 
   /**
@@ -948,9 +1065,12 @@ export class Sentinel {
       )
     }
 
+    const challenge = this.#checkChallenge(ctx, payload)
+
     // `time` comes from the browser clock: a wrong clock must not lock a
-    // real user out. Replays are stopped by the nonce, not by the age
-    const ageMs = Date.now() - payload.time
+    // real user out. Replays are stopped by the nonce, not by the age. Not
+    // read at all with a valid challenge, dated by the server
+    const ageMs = challenge ? 0 : Date.now() - payload.time
     if (ageMs > config.maxAgeMs + config.clockSkewMs || ageMs < -config.clockSkewMs) {
       return this.enforce(
         ctx,
@@ -970,7 +1090,7 @@ export class Sentinel {
     }
 
     const userAgent = ctx.request.header('user-agent')
-    const { fsid, detections } = detectBot(payload, userAgent)
+    const { fsid, detections } = detectBot(payload, userAgent, challenge?.ipMatches === false)
     const evidence = this.config.logging.evidence
       ? collectEvidence(payload, detections, userAgent)
       : undefined

@@ -85,6 +85,10 @@ export default class SentinelResetLimits extends BaseCommand {
         ])
         counters.push([sentinel.beaconLimits(), sentinel.limiterKey('beacon', mode, 'ip', ip)])
         counters.push([sentinel.tokenLimits(), sentinel.limiterKey('fingerprint', mode, 'ip', ip)])
+        counters.push([
+          sentinel.challengeLimits(),
+          sentinel.limiterKey('fingerprint', mode, 'challenge-ip', ip),
+        ])
       }
       if (account) {
         counters.push([

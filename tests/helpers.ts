@@ -14,6 +14,7 @@ import type { FingerprintSignals } from '../src/fpscanner/types.js'
 import type { FingerprintPayload, SentinelConfigInput, SentinelRoute } from '../src/types.js'
 
 export const KEY = 'test-fingerprint-key'
+export const APP_KEY = 'test-app-key-of-32-characters-xx'
 
 /**
  * Sentinel on an in-memory limiter.
@@ -33,7 +34,9 @@ export function createSentinel(
   const logger = new LoggerFactory().merge({ enabled: false }).create()
 
   // The tests enforce unless they ask for count, the default of apps
-  return new Sentinel(defineConfig({ mode: 'block', ...config }), limiter, logger, logKey)
+  return new Sentinel(defineConfig({ mode: 'block', ...config }), limiter, logger, logKey, {
+    appKey: APP_KEY,
+  })
 }
 
 export type LogEntry = { level: string; fields: any; message: string }
