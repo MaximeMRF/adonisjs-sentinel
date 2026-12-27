@@ -1,7 +1,7 @@
 {
   "name": "@maximemrf/adonisjs-sentinel",
   "description": "Bot detection and abuse protection for AdonisJS: stops brute force, fake signups and automated browsers (Puppeteer, Playwright, Selenium). No external service.",
-  "version": "0.1.0-beta.1",
+  "version": "0.2.0-beta.1",
   "engines": {
     "node": ">=24.0.0"
   },
