@@ -9,8 +9,9 @@ minor version may contain breaking changes.
 
 ### Breaking
 
-- New member in an exported type: `ipMismatch` in `SentinelDetections`. Code that lists
-  every rule must handle it.
+- New members in exported types: `ipMismatch` in `SentinelDetections`, `'challenge'` in
+  `SentinelRoute` and `fingerprint.challenge` in `SentinelConfig` (the config returned by
+  `defineConfig()`, not the one you write). Code that lists every case must handle them.
 
 ### Added
 
@@ -25,6 +26,9 @@ minor version may contain breaking changes.
 
 - A browser token already used can no longer be accepted once more after `reload()`
   switches the browser check from `count` to `block`.
+- The browser client no longer changes `error.stack` for the whole page: it was not a
+  string anymore once a token was built, which can break error reporters. Rebuild your
+  frontend to get the fix.
 
 ### Tests
 

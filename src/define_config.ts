@@ -8,6 +8,8 @@ import type { SentinelConfig, SentinelConfigInput, SentinelDetections } from './
  */
 export const DEFAULT_FINGERPRINT_KEY = '__DEFAULT_FPSCANNER_KEY__'
 
+const DAY_MS = 86_400_000
+
 const DEFAULTS: SentinelConfig = {
   // Logs what would have been blocked: switch to 'block' once the logs
   // show no false positives
@@ -262,6 +264,21 @@ function assertLimits({ login, signup, fingerprint, beacon }: SentinelConfig) {
       )
     }
   }
+
+  // The client asks for one challenge per token: a lower limit would refuse
+  // people that `maxTokensPerIp` lets in (an office behind one IP...)
+  const { enabled, challenge, maxTokensPerIp } = fingerprint
+  if (
+    enabled &&
+    challenge.enabled &&
+    maxTokensPerIp !== false &&
+    challenge.maxPerIp !== false &&
+    challenge.maxPerIp < maxTokensPerIp
+  ) {
+    throw new Error(
+      `[Sentinel] fingerprint.challenge.maxPerIp (${challenge.maxPerIp}) must not be below fingerprint.maxTokensPerIp (${maxTokensPerIp}): each token needs its challenge. Raise it, or set it to false`
+    )
+  }
 }
 
 /**
@@ -340,11 +357,13 @@ function assertTypes({
       throw new Error(`[Sentinel] ${name} must be a number of milliseconds, 0 or more`)
     }
   }
-  // Below a second (120 meant as seconds...), real users would be refused
+  // Below a second (120 meant as seconds...), real users would be refused. And
+  // the memory store forgets at once what it must keep for more than 24 days:
+  // a used challenge would be accepted again
   const { maxAgeMs } = fingerprint.challenge
-  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1000) {
+  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1000 || maxAgeMs > DAY_MS) {
     throw new Error(
-      '[Sentinel] fingerprint.challenge.maxAgeMs must be a number of milliseconds, 1000 or more'
+      `[Sentinel] fingerprint.challenge.maxAgeMs must be a number of milliseconds, from 1000 to ${DAY_MS} (24 hours)`
     )
   }
 }

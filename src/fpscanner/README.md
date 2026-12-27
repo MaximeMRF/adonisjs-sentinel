@@ -22,7 +22,7 @@ Browser signals and detection rules of [FPScanner](https://github.com/antoinevas
 - **Signals collected once per page**, automation signals again for every token (upstream collects everything, ~1 to 3 s, for each token).
 - **Nonce** of 128 bits from `crypto.getRandomValues` (upstream: `Math.random`, 11 characters), single use on the server.
 - **Compressed token** (deflate-raw): ~2.4 KB instead of ~8 KB, under the 8 KB header line limit of nginx. Upstream also stringifies the JSON twice.
-- `cdp`: `console.debug` instead of `console.log`, so visitors do not get an `Error` in their console. Still detected over CDP (checked with `Runtime.enable`).
+- `cdp`: `console.debug` instead of `console.log`, so visitors do not get an `Error` in their console. Still detected over CDP (checked with `Runtime.enable`). `Error.prepareStackTrace` is put back afterwards: upstream leaves its own, and `error.stack` is no longer a string for the whole page.
 - `playwright`: also `__pwClock`, set by `page.clock` without any exposed binding ([upstream PR #93](https://github.com/antoinevastel/fpscanner/pull/93)). With Playwright 1.62, `__playwright__binding__controller__` and `__pwWebSocketDispatch` always come with `__playwright__binding__`, and `__playwright_builtins__` is never set, so they are not checked.
 - `headlessChromeScreenResolution` and `hasHighCPUCount` are `medium` instead of `high`: a real window can be 800x600, a workstation can have more than 70 threads.
 - `ai`: `Summarizer.availability()` gives up after 1 s (`ERROR`). On a fresh Chrome profile it never settles and the token is never built (upstream PR #88, not merged).

@@ -68,6 +68,25 @@ test.group('defineConfig', () => {
     assert.deepEqual(defineConfig(config), config)
   })
 
+  test('refuses fewer challenges than tokens, once challenges are on', ({ assert }) => {
+    const config = (enabled: boolean, maxPerIp?: number | false) => ({
+      fingerprint: {
+        enabled: true,
+        encryptionKey: 'key',
+        maxTokensPerIp: 500,
+        challenge: { enabled, maxPerIp },
+      },
+    })
+    assert.throws(
+      () => defineConfig(config(true)),
+      /challenge\.maxPerIp \(120\) must not be below fingerprint\.maxTokensPerIp \(500\)/
+    )
+    defineConfig(config(true, 500))
+    defineConfig(config(true, false))
+    // An app of 0.2 with its own limit still boots
+    defineConfig(config(false))
+  })
+
   test('an undefined option gets its default', ({ assert }) => {
     const config = defineConfig({
       mode: undefined,
@@ -96,7 +115,8 @@ test.group('defineConfig', () => {
         /challenge\.enabled must be true or false/,
       ],
       [{ fingerprint: { challenge: { mode: 'Block' } } }, /challenge\.mode must be/],
-      [{ fingerprint: { challenge: { maxAgeMs: 120 } } }, /challenge\.maxAgeMs .* 1000 or more/],
+      [{ fingerprint: { challenge: { maxAgeMs: 120 } } }, /challenge\.maxAgeMs .* from 1000/],
+      [{ fingerprint: { challenge: { maxAgeMs: 86_400_001 } } }, /to 86400000 \(24 hours\)/],
       [{ fingerprint: { challenge: { maxPerIp: 0 } } }, /challenge\.maxPerIp must be an integer/],
       [{ skip: true }, /skip must be a function/],
       [{ login: { maxAttemptsPerIp: '20' } }, /maxAttemptsPerIp .* not "20" \(string\)/],

@@ -28,6 +28,8 @@ function withChallenge(challenge: ChallengeInput = {}, config: SentinelConfigInp
     fingerprint: {
       enabled: true,
       encryptionKey: KEY,
+      // Never above the limit of the challenges
+      ...(typeof challenge.maxPerIp === 'number' && { maxTokensPerIp: challenge.maxPerIp }),
       ...config.fingerprint,
       challenge: { enabled: true, ...challenge },
     },
@@ -193,6 +195,17 @@ test.group('Challenge | route', () => {
   test('count: logged above the limit, the challenge is still given', async ({ assert }) => {
     // The mode of the challenge, not the one of the browser check
     const sentinel = withChallenge({ mode: 'count', maxPerIp: 1 })
+    const consumed: { dryRun?: boolean }[] = []
+    const original = sentinel.limiter.bind(sentinel)
+    sentinel.limiter = (options, fallback) => {
+      const limiter = original(options, fallback)
+      const consume = limiter.consume.bind(limiter)
+      limiter.consume = (key: any, ...rest: any[]) => {
+        consumed.push(rest[1])
+        return (consume as any)(key, ...rest)
+      }
+      return limiter
+    }
     await ask(sentinel)
     const { ctx, body, logs } = await ask(sentinel)
 
@@ -200,6 +213,9 @@ test.group('Challenge | route', () => {
     assert.exists(body.challenge)
     assert.equal(logs[0].level, 'info')
     assert.equal(logs[0].fields.sentinel.mode, 'count')
+    // The listeners of `limit:exceeded` must not take it for a block
+    assert.isNotEmpty(consumed)
+    assert.isTrue(consumed.every((options) => options.dryRun === true))
   })
 
   test('a request another site could send is refused and not counted', async ({ assert }) => {
@@ -239,11 +255,14 @@ test.group('Challenge | route', () => {
 
   test('still answers when even the memory counters fail', async ({ assert }) => {
     const sentinel = withChallenge()
+    const warnings: any[] = []
+    ;(sentinel as any).logger = { warn: (fields: any) => warnings.push(fields.sentinel) }
     sentinel.consume = async () => {
       throw new Error('store down')
     }
     const { challenge } = await challengeOf(sentinel)
     assert.exists(challenge)
+    assert.containSubset(warnings, [{ event: 'store_unavailable', reason: 'store down' }])
   })
 })
 
@@ -504,5 +523,10 @@ test.group('Challenge | config', () => {
       fingerprint: { ...fingerprint, challenge: { enabled: true, mode: 'count' } },
     })
     assert.deepEqual(warnings, [{ event: 'reload_relaxed', rules: ['fingerprint.challenge'] }])
+
+    // It also follows the mode of the browser check
+    await sentinel.reload({ mode: 'block', fingerprint })
+    await sentinel.reload({ mode: 'block', fingerprint: { ...fingerprint, mode: 'count' } })
+    assert.deepEqual(warnings[1].rules, ['fingerprint', 'fingerprint.challenge'])
   })
 })

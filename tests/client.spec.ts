@@ -3,6 +3,7 @@ import { createSentinel } from '../client/index.js'
 import { challengeRequest } from '../client/challenge.js'
 import { inertiaRequestHandler } from '../client/inertia.js'
 import { agents } from '../client/agents.js'
+import { cdp } from '../client/fpscanner/signals/cdp.js'
 import { encryptPayload } from '../client/token.js'
 import { SUMMARIZER_TIMEOUT_MS, ai } from '../client/fpscanner/signals/ai.js'
 import { multimediaDevices } from '../client/fpscanner/signals/multimediaDevices.js'
@@ -50,6 +51,21 @@ test.group('Browser client', () => {
     // Markers of a signal that could not be read stay valid
     assert.isNotNull(await parse((s) => (s.browser.extensions.bitmask = 'ERROR')))
     assert.isNotNull(await parse((s) => (s.locale.internationalization.timezone = 'ERROR')))
+  })
+
+  test('the CDP check leaves the errors of the page as they were', ({ assert, cleanup }) => {
+    const before = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace')
+    cleanup(() => {
+      if (before) Object.defineProperty(Error, 'prepareStackTrace', before)
+      else delete (Error as any).prepareStackTrace
+    })
+    cdp()
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace'), before)
+
+    const custom = () => 'of the page'
+    ;(Error as any).prepareStackTrace = custom
+    cdp()
+    assert.strictEqual((Error as any).prepareStackTrace, custom)
   })
 
   test('compresses the signals to fit in a header', async ({ assert }) => {
@@ -298,6 +314,22 @@ test.group('Browser client | challenge', (group) => {
     answer(() => new Promise<Response>(() => {}))
     const slow = createSentinel({ key: KEY, challengeUrl: '/slow', timeoutMs: 1000 })
     assert.notProperty(read(await slow.token()), 'challenge')
+
+    // A slow network: an answer after half of the time is still used
+    answer(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 900))
+      return Response.json({ challenge: 'v1.a.b', nonce })
+    })
+    const late = createSentinel({ key: KEY, challengeUrl: '/late', timeoutMs: 1500 })
+    assert.containSubset(read(await late.token()), { challenge: 'v1.a.b', nonce })
+
+    // A short `timeoutMs` still leaves time for the route
+    answer(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return Response.json({ challenge: 'v1.a.b', nonce })
+    })
+    const short = createSentinel({ key: KEY, challengeUrl: '/short', timeoutMs: 280 })
+    assert.containSubset(read(await short.token()), { challenge: 'v1.a.b', nonce })
   })
 
   test('the server accepts the token built with its challenge', async ({ assert }) => {
