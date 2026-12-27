@@ -244,6 +244,12 @@ export default defineConfig({
     maxTokensPerIp: 30, // per minute, see Bigger apps
     windowDuration: '1 min',
     blockDuration: '1 min',
+    challenge: {
+      enabled: false, // needs a route, see Signed challenge
+      // mode: 'count', // defaults to the mode of fingerprint
+      maxAgeMs: 120_000,
+      maxPerIp: 120, // per minute, see Bigger apps
+    },
   },
   beacon: {
     maxPerIp: 30, // per minute, see Bigger apps
@@ -273,7 +279,7 @@ export default defineConfig({
 })
 ```
 
-Durations are read like in `@adonisjs/limiter`: seconds, or an expression such as `'15 mins'`, `'1 hour'` or `'1h'`. They are checked when the app boots: a typo such as `'30 minz'` stops the boot instead of failing the first request on that route. So do an unknown option, a wrong mode and an invalid limit.
+Durations are read like in `@adonisjs/limiter`: seconds, or an expression such as `'15 mins'`, `'1 hour'` or `'1h'`. They are checked when the app boots: a typo such as `'30 minz'` stops the boot instead of failing the first request on that route. So do an unknown option, a wrong mode and an invalid limit. The longest duration is 24.8 days (`'30 days'` is refused): the memory store, also used when Redis is down, cannot count longer.
 
 ### Reloading the config without a restart
 
@@ -329,13 +335,14 @@ export const http = defineConfig({
 
 The limits per IP suit a small or medium app. Behind one IPv4 there may be an office, a school or a mobile CGNAT: with more traffic, raise the limits before switching to `block`, according to the `COUNT` lines of your logs.
 
-| Option                         | Default   | Counts, per IP (IPv6 per `/64`)                                       |
-| ------------------------------ | --------- | --------------------------------------------------------------------- |
-| `fingerprint.maxTokensPerIp`   | 30/min    | Browser tokens on every protected route but the beacon, successes too |
-| `beacon.maxPerIp`              | 30/min    | Beacons, one per page load                                            |
-| `login.maxAttemptsPerIp`       | 50/15 min | Failed logins                                                         |
-| `signup.maxSignupsPerIp`       | 10/hour   | Successful signups                                                    |
-| `signup.maxFailedSignupsPerIp` | 30/hour   | Failed signups                                                        |
+| Option                           | Default   | Counts, per IP (IPv6 per `/64`)                                       |
+| -------------------------------- | --------- | --------------------------------------------------------------------- |
+| `fingerprint.maxTokensPerIp`     | 30/min    | Browser tokens on every protected route but the beacon, successes too |
+| `fingerprint.challenge.maxPerIp` | 120/min   | Challenges, one per token the client builds                           |
+| `beacon.maxPerIp`                | 30/min    | Beacons, one per page load                                            |
+| `login.maxAttemptsPerIp`         | 50/15 min | Failed logins                                                         |
+| `signup.maxSignupsPerIp`         | 10/hour   | Successful signups                                                    |
+| `signup.maxFailedSignupsPerIp`   | 30/hour   | Failed signups                                                        |
 
 `maxTokensPerIp` counts every request, so watch it first: reaching it in `block` rejects everyone behind that IP for `blockDuration`. It stops forged tokens from filling the limiter store, where each token read leaves a nonce for 11 minutes: 10 times the limit is 10 times the nonces an IP can leave. Raise it further if you protect many routes with `middleware.sentinel()`.
 
@@ -397,13 +404,13 @@ A replayed browser token is not a rate limit and emits nothing: it is reported a
 
 When the login or signup counters are in `block` and a rule such as the browser check is in `count`, a request let through by that rule is not free: it costs more points on the counters. A human keeps their 5 login attempts, a detected bot gets one.
 
-| Weight               | Default | When                                                          |
-| -------------------- | ------- | ------------------------------------------------------------- |
-| (normal attempt)     | 1       |                                                               |
-| `failedBrowserCheck` | 1       | Browser token missing, invalid, expired or replayed           |
-| `automatedBrowser`   | 5       | Automated browser detected                                    |
-| `disposableEmail`    | 3       | Disposable email let through (`blockDisposableEmails: false`) |
-| `custom`             | Unset   | Your own function                                             |
+| Weight               | Default | When                                                           |
+| -------------------- | ------- | -------------------------------------------------------------- |
+| (normal attempt)     | 1       |                                                                |
+| `failedBrowserCheck` | 1       | Browser token or challenge missing, invalid, expired, replayed |
+| `automatedBrowser`   | 5       | Automated browser detected                                     |
+| `disposableEmail`    | 3       | Disposable email let through (`blockDisposableEmails: false`)  |
+| `custom`             | Unset   | Your own function                                              |
 
 ```ts
 fingerprint: { enabled: true, encryptionKey: env.get('SENTINEL_FINGERPRINT_KEY'), mode: 'count' },
@@ -632,6 +639,46 @@ The argument is any CSS selector (`'form[action="/login"]'` works too). Only `PO
 
 Select only the forms of routes protected by `middleware.sentinel()`. The middleware removes the field before your controller and validators run, and from the input flashed to the session. On another route, a validation error would flash the token (~2.5 KB), which can overflow a session kept in a cookie (4 KB). Without JavaScript, the form is sent without a token. Do not protect the pages themselves: a `GET` navigation cannot carry a token.
 
+#### Signed challenge
+
+The date and the random id of a token come from the browser, and the key is public: a script can prepare thousands of tokens ahead, without ever talking to your server. With the challenge, the server gives them, signed. The visitor sees nothing and has nothing to solve.
+
+```ts
+// config/sentinel.ts
+fingerprint: {
+  // ...
+  challenge: { enabled: true, mode: 'count' },
+}
+```
+
+```ts
+// start/routes.ts
+router.get('/_sentinel/challenge', () => {}).use(middleware.sentinel('challenge'))
+```
+
+```ts
+// in the browser entrypoint
+createSentinel({
+  key: import.meta.env.VITE_SENTINEL_FINGERPRINT_KEY,
+  challengeUrl: '/_sentinel/challenge',
+})
+```
+
+The client asks for a challenge before each token: one more round trip when a form is sent, nothing to change in your forms, in `installForms` nor in `installInertia`. The server then checks that the challenge is its own, that it is less than 2 minutes old (`maxAgeMs`, on the clock of the server: the one of the browser no longer matters) and that it was never used.
+
+**Start with `mode: 'count'`, even when `fingerprint` is in `block`.** Browsers still running your previous bundle send no challenge. They are logged with the reason `E_FP_CHALLENGE_MISSING` and go through the checks above as before. Once these lines are gone, remove the `mode`: it then follows the one of `fingerprint`. A challenge in `block` stops nothing while `fingerprint` itself is in `count`, since a script can send no token at all.
+
+- **When the route fails** (down, `429`, no answer just before `timeoutMs`), the client sends its token without a challenge and prints a warning in the console. In `count` the login goes on, in `block` it is refused.
+- **The route is limited per IP** (IPv6 per /64): 120 challenges per minute (`maxPerIp`), with the `windowDuration` and `blockDuration` of `fingerprint`. It cannot be below `maxTokensPerIp`: the app does not boot, since each token needs its challenge.
+- **With Inertia, use `only`.** By default, `installInertia` builds a token, so asks for a challenge, for every request that changes something, even on routes Sentinel does not protect. An app that saves drafts often would use up the challenges of an office: [pick the protected routes](#inertia) instead.
+- **Only the client of Sentinel can call it**: a request without the `x-sentinel-challenge` header gets a `400` and is not counted, so another site cannot use up the challenges of your visitors. If your API is on another origin, allow this header in `config/cors.ts`, next to `x-fp-token`.
+- **A change of IP** between the challenge and the token is reported as `ipMismatch` (`medium`, never blocks): it happens to real people, from wifi to 4G or from IPv6 to IPv4.
+- **It is signed with your `APP_KEY`**: the app does not boot without one. A challenge is not stored when it is given (only the counter per IP is), and all the servers of your app must share the key and have their clocks in sync (5 seconds are tolerated).
+- **Long uploads.** The challenge is read once the whole body arrived: if a signup form sends big files on a slow connection, raise `maxAgeMs`. After a change of `maxAgeMs`, a challenge already used may be accepted one more time.
+- **Do not put the route behind a cache**, a CDN or a service worker. The answer is sent with `Cache-Control: no-store`: a cache that ignores it would give the same challenge to several visitors, and only the first one would get in. `mode: 'count'` does not protect from this: the others are refused by `fingerprint` as `E_FP_TOKEN_REPLAYED`. Look for this reason in the logs once the challenge is on.
+
+A script can still ask for one challenge per attempt and attach a stolen fingerprint to it. It then has to go through your server each time, where it is seen and limited: the challenge raises the cost of an attack, it does not prove a human. The beacon asks for no challenge, as it never blocks.
+
 #### Beacon: a verdict for every visitor (experimental)
 
 > Experimental: the beacon may change or go away in a 0.x release. It collects a device fingerprint on every page: check what the GDPR and ePrivacy rules require from you (information, consent) before turning it on.
@@ -685,15 +732,15 @@ sentinel.installInertia(http, {
 })
 ```
 
-Once enabled, every request to a protected route without a valid token gets a `403`. Each token is accepted once (its nonce is kept in the limiter store) and expires after 60 seconds: the client builds a new one for every request. The age is read from the browser clock, so 5 minutes of error are tolerated both ways (`clockSkewMs`): a wrong clock must not lock a real user out, and the nonce, not the age, stops replays.
+Once enabled, every request to a protected route without a valid token gets a `403`. Each token is accepted once (its nonce is kept in the limiter store) and expires after 60 seconds: the client builds a new one for every request. The age is read from the browser clock, so 5 minutes of error are tolerated both ways (`clockSkewMs`): a wrong clock must not lock a real user out, and the nonce, not the age, stops replays. `maxAgeMs` + 2 x `clockSkewMs` cannot exceed 24.8 days, the longest time the memory store can remember a used token.
 
-The client collects the signals of [FPScanner](https://github.com/antoinevastel/fpscanner) once per page (a Worker, an iframe, WebGL, codecs... up to a few seconds, started by `createSentinel`), and only sends raw signals: the server runs the 21 rules of FPScanner and computes the `fsid`. On top of them, Sentinel compares the user agent of the token with the `User-Agent` header (a token generated in a browser and sent by a script is caught), flags payloads with most signals blanked, and reports the AI agents it recognizes (`aiAgent`).
+The client collects the signals of [FPScanner](https://github.com/antoinevastel/fpscanner) once per page (a Worker, an iframe, WebGL, codecs... up to a few seconds, started by `createSentinel`), and only sends raw signals: the server runs the 21 rules of FPScanner and computes the `fsid`. On top of them, Sentinel compares the user agent of the token with the `User-Agent` header (a token generated in a browser and sent by a script is caught), flags payloads with most signals blanked, reports the AI agents it recognizes (`aiAgent`), and the [challenges](#signed-challenge) used from another IP (`ipMismatch`).
 
 Only `high` rules block (webdriver, CDP, Playwright, Selenium, context mismatches...). `low` and `medium` ones (SwiftShader, UTC timezone, 800x600 screen, more than 70 CPU threads, AI agent...) are only reported in `ctx.sentinel.fingerprint.detections` for your own scoring.
 
 A rule that blocks real users of your app can be ignored with `fingerprint.ignoreRules`, for instance `['hasCDP']` when your users keep DevTools open or let an AI agent read the console, which both count as CDP. `hasCDP` then stops blocking bots driven over CDP too, unless another rule catches them. The rule is still reported in `detections` and in the [evidence](#logging), it just never blocks.
 
-On the server, the `reason` of the error and of the match tells what failed: `E_FP_TOKEN_MISSING`, `E_FP_TOKEN_INVALID`, `E_FP_TOKEN_EXPIRED`, `E_FP_TOKEN_REPLAYED` or `E_BOT_DETECTED` (the rules that matched are in `ctx.sentinel.matches[].details.detections`). The client only gets `E_REQUEST_BLOCKED`. The token is compressed (~2.5 KB) to fit in a header behind nginx.
+On the server, the `reason` of the error and of the match tells what failed: `E_FP_TOKEN_MISSING`, `E_FP_TOKEN_INVALID`, `E_FP_TOKEN_EXPIRED`, `E_FP_TOKEN_REPLAYED`, `E_FP_CHALLENGE_MISSING`, `E_FP_CHALLENGE_INVALID`, `E_FP_CHALLENGE_EXPIRED` or `E_BOT_DETECTED` (the rules that matched are in `ctx.sentinel.matches[].details.detections`). The client only gets `E_REQUEST_BLOCKED`. The token is compressed (~2.5 KB) to fit in a header behind nginx.
 
 > The key ships to the browser: it is obfuscation, not a secret. It stops scripts that replay raw requests or tokens and naive headless browsers. Someone reading your bundle can still build tokens with clean signals, one per request: the browser check raises the cost of an attack, it does not prove a human. Keep the server side limits on.
 

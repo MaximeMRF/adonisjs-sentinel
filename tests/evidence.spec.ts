@@ -125,7 +125,7 @@ test.group('Evidence', () => {
     ) as typeof detections
 
     const evidence = collectEvidence(payload, allDetected, USER_AGENT)
-    assert.lengthOf(Object.keys(evidence), 24)
+    assert.lengthOf(Object.keys(evidence), 25)
     for (const [rule, values] of Object.entries(evidence)) {
       assert.isAbove(Object.keys(values).length, 1, `${rule} has no values`)
     }

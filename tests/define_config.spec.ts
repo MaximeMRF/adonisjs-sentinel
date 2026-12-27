@@ -59,7 +59,7 @@ test.group('defineConfig', () => {
       skip: () => false,
       login: { mode: 'count', isSuccessful: () => true },
       signup: { mode: 'count', isSuccessful: () => true },
-      fingerprint: { mode: 'count' },
+      fingerprint: { mode: 'count', challenge: { enabled: true, mode: 'block' } },
       beacon: { mode: 'count' },
       leakedPasswords: { mode: 'count', check: () => 0 },
       logging: { hashKey: 'key' },
@@ -68,10 +68,55 @@ test.group('defineConfig', () => {
     assert.deepEqual(defineConfig(config), config)
   })
 
+  test('refuses durations the memory store cannot count', ({ assert }) => {
+    const options = [
+      ['login', 'windowDuration'],
+      ['login', 'blockDuration'],
+      ['signup', 'windowDuration'],
+      ['signup', 'deviceWindowDuration'],
+      ['signup', 'blockDuration'],
+      ['fingerprint', 'windowDuration'],
+      ['fingerprint', 'blockDuration'],
+      ['beacon', 'windowDuration'],
+      ['beacon', 'blockDuration'],
+    ]
+    for (const [section, option] of options) {
+      const config = (value: string | number) => ({ [section]: { [option]: value } })
+      for (const value of ['30 days', 2_147_484]) {
+        assert.throws(
+          () => defineConfig(config(value)),
+          new RegExp(`${section}\\.${option}: .* is too long`)
+        )
+      }
+      defineConfig(config('24 days'))
+      defineConfig(config(2_147_483))
+    }
+  })
+
+  test('refuses fewer challenges than tokens, once challenges are on', ({ assert }) => {
+    const config = (enabled: boolean, maxPerIp?: number | false) => ({
+      fingerprint: {
+        enabled: true,
+        encryptionKey: 'key',
+        maxTokensPerIp: 500,
+        challenge: { enabled, maxPerIp },
+      },
+    })
+    assert.throws(
+      () => defineConfig(config(true)),
+      /challenge\.maxPerIp \(120\) must not be below fingerprint\.maxTokensPerIp \(500\)/
+    )
+    defineConfig(config(true, 500))
+    defineConfig(config(true, false))
+    // An app of 0.2 with its own limit still boots
+    defineConfig(config(false))
+  })
+
   test('an undefined option gets its default', ({ assert }) => {
     const config = defineConfig({
       mode: undefined,
       login: { rateLimit: undefined, accountField: undefined, maxAttemptsPerIp: undefined },
+      fingerprint: { challenge: { maxAgeMs: undefined } },
     })
     assert.deepEqual(config, defineConfig())
   })
@@ -84,6 +129,23 @@ test.group('defineConfig', () => {
       [{ login: { accountField: '' } }, /login\.accountField/],
       [{ signup: { emailField: null } }, /signup\.emailField/],
       [{ fingerprint: { maxAgeMs: Number.NaN } }, /fingerprint\.maxAgeMs/],
+      [{ fingerprint: { challenge: true } }, /fingerprint\.challenge must be an object/],
+      [{ fingerprint: { challenge: null } }, /fingerprint\.challenge must be an object/],
+      [
+        { fingerprint: { challenge: { enable: true } } },
+        /unknown option fingerprint\.challenge\.enable\b/,
+      ],
+      [
+        { fingerprint: { challenge: { enabled: 'yes' } } },
+        /challenge\.enabled must be true or false/,
+      ],
+      [{ fingerprint: { challenge: { mode: 'Block' } } }, /challenge\.mode must be/],
+      [{ fingerprint: { challenge: { maxAgeMs: 120 } } }, /challenge\.maxAgeMs .* from 1000/],
+      [{ fingerprint: { challenge: { maxAgeMs: 2_147_478_001 } } }, /to 2147478000 \(24\.8 days\)/],
+      [{ fingerprint: { maxAgeMs: 2_147_483_001, clockSkewMs: 0 } }, /must not exceed 2147483000/],
+      // The skew counts twice
+      [{ fingerprint: { maxAgeMs: 0, clockSkewMs: 1_073_741_501 } }, /2 x fingerprint\.clockSkew/],
+      [{ fingerprint: { challenge: { maxPerIp: 0 } } }, /challenge\.maxPerIp must be an integer/],
       [{ skip: true }, /skip must be a function/],
       [{ login: { maxAttemptsPerIp: '20' } }, /maxAttemptsPerIp .* not "20" \(string\)/],
       [{ leakedPasswords: true }, /leakedPasswords must be an object/],
@@ -110,6 +172,8 @@ test.group('defineConfig', () => {
 
   test('does not share sections between configs', ({ assert }) => {
     defineConfig().login.maxAttemptsPerIp = 1
+    defineConfig().fingerprint.challenge.enabled = true
+    assert.isFalse(defineConfig().fingerprint.challenge.enabled)
     assert.equal(defineConfig().login.maxAttemptsPerIp, 50)
   })
 

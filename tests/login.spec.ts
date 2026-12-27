@@ -252,6 +252,28 @@ test.group('Login', () => {
     assert.isTrue(await login(sentinel).run())
   })
 
+  test('the longest durations allowed still limit and block', async ({ assert }) => {
+    const longest = 2_147_483
+    for (const durations of [{ windowDuration: longest }, { blockDuration: longest }]) {
+      const sentinel = createSentinel({
+        mode: 'block',
+        login: { maxAttemptsPerIp: 1, ...durations },
+      })
+      const attempt = async (email: string) => {
+        const ctx = createContext({ body: { email, password: 'x' } })
+        const result = await run(protect(sentinel, 'login'), ctx, (c) =>
+          c.response.status(400)
+        ).catch((error) => error.status)
+        // Above the limit, the timer of the store fires after 1 ms
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        return result
+      }
+      assert.isTrue(await attempt('a@example.com'))
+      assert.equal(await attempt('b@example.com'), 429)
+      assert.equal(await attempt('c@example.com'), 429)
+    }
+  })
+
   test('emits limit:exceeded of @adonisjs/limiter, flagged dryRun in count mode', async ({
     assert,
   }) => {

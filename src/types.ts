@@ -14,7 +14,7 @@ export type SentinelMode = 'block' | 'count'
 /**
  * Routes protected by `middleware.sentinel(route)`.
  */
-export type SentinelRoute = 'login' | 'signup' | 'beacon'
+export type SentinelRoute = 'login' | 'signup' | 'beacon' | 'challenge'
 
 /**
  * Config sections that can reject a request.
@@ -165,6 +165,29 @@ export interface SentinelConfig {
      */
     ignoreRules: (keyof SentinelDetections)[]
     /**
+     * Challenge signed by the server, asked by the client before each token
+     * (`challengeUrl` option of `createSentinel`). The age and the single use of
+     * a token are then checked on values the browser cannot choose. Needs the
+     * route `middleware.sentinel('challenge')` and an APP_KEY.
+     */
+    challenge: {
+      /** @default false */
+      enabled: boolean
+      /**
+       * What a missing, invalid or expired challenge does. Start with `count`:
+       * the clients still in the cache of the browsers send no challenge.
+       * @default the mode of fingerprint, else the global one
+       */
+      mode?: SentinelMode
+      /** Lifetime of a challenge, read on the clock of the server. @default 120000 */
+      maxAgeMs: number
+      /**
+       * Challenges given per IP address (IPv6 per /64), with the durations of
+       * `fingerprint`. `false` turns the limit off. @default 120
+       */
+      maxPerIp: number | false
+    }
+    /**
      * Browser tokens read per IP address (IPv6 per /64), all protected routes
      * together but the beacon, which has its own limit. Counted before the
      * token is read: every token read stores a nonce, and the key is public,
@@ -292,12 +315,18 @@ export interface SentinelConfig {
 
 type RootOption = 'mode' | 'limiterStore' | 'skip'
 
+type FingerprintInput = Partial<Omit<SentinelConfig['fingerprint'], 'challenge'>> & {
+  challenge?: Partial<SentinelConfig['fingerprint']['challenge']>
+}
+
 /**
  * What users write in `config/sentinel.ts`: every option is optional.
  */
 export type SentinelConfigInput = Partial<Pick<SentinelConfig, RootOption>> & {
   // Mapped over `keyof Omit`, the editor shows the documentation of each section
-  [Section in keyof Omit<SentinelConfig, RootOption>]?: Partial<SentinelConfig[Section]>
+  [Section in keyof Omit<SentinelConfig, RootOption>]?: Section extends 'fingerprint'
+    ? FingerprintInput
+    : Partial<SentinelConfig[Section]>
 }
 
 export interface SentinelMatch {
@@ -305,7 +334,8 @@ export interface SentinelMatch {
   code: string
   /**
    * Why the browser check failed: E_FP_TOKEN_MISSING, E_FP_TOKEN_INVALID,
-   * E_FP_TOKEN_EXPIRED, E_FP_TOKEN_REPLAYED or E_BOT_DETECTED.
+   * E_FP_TOKEN_EXPIRED, E_FP_TOKEN_REPLAYED, E_FP_CHALLENGE_MISSING,
+   * E_FP_CHALLENGE_INVALID, E_FP_CHALLENGE_EXPIRED or E_BOT_DETECTED.
    */
   reason?: string
   message: string
@@ -327,6 +357,8 @@ export interface FingerprintPayload {
   signals: FingerprintSignals
   /** AI agents found in the page (Sentinel signal). Empty with a 0.1 client. */
   agents: string[]
+  /** Challenge signed by the server, as sent by the client: not verified yet. */
+  challenge?: string
 }
 
 /**
@@ -340,6 +372,11 @@ export type SentinelDetections = FastBotDetectionDetails & {
   incompleteSignals: DetectionRuleResult
   /** An AI agent drives the page. It may act for a real user: never blocks. */
   aiAgent: DetectionRuleResult
+  /**
+   * The challenge was given to another IP address. Happens to real users (wifi
+   * to 4G, IPv6 then IPv4): never blocks. Always false without a valid challenge.
+   */
+  ipMismatch: DetectionRuleResult
 }
 
 /**

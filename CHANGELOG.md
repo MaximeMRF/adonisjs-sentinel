@@ -3,6 +3,49 @@
 The versions follow [Semantic Versioning](https://semver.org). During `0.x`, a
 minor version may contain breaking changes.
 
+## Unreleased
+
+**Upgrading from 0.2:** nothing to change, unless a duration of your config is above 24.8
+days (see Breaking). The challenge is off by default.
+
+### Breaking
+
+- New members in exported types: `ipMismatch` in `SentinelDetections`, `'challenge'` in
+  `SentinelRoute` and `fingerprint.challenge` in `SentinelConfig` (the config returned by
+  `defineConfig()`, not the one you write). Code that lists every case must handle them.
+- `fingerprint.maxAgeMs` + 2 x `fingerprint.clockSkewMs` above 24.8 days is now an error
+  at boot and on `reload()`. The defaults are 11 minutes in total.
+- Every `windowDuration`, `deviceWindowDuration` and `blockDuration` above 24.8 days
+  (`'30 days'`) is now an error too, whatever the store: the counters go to memory when
+  Redis is down.
+
+### Added
+
+- Signed challenge (opt-in, `fingerprint.challenge.enabled`): the server dates and signs
+  a ticket that the browser client puts in its token, so tokens can no longer be prepared
+  ahead. Needs the route `middleware.sentinel('challenge')` and the `challengeUrl` option
+  of `createSentinel`. It has its own `mode`, to start in `count`. New reasons:
+  `E_FP_CHALLENGE_MISSING`, `E_FP_CHALLENGE_INVALID`, `E_FP_CHALLENGE_EXPIRED`.
+- `ipMismatch` rule (`medium`, never blocks): the challenge was given to another IP.
+
+### Fixed
+
+- A browser token already used can no longer be accepted once more after `reload()`
+  switches the browser check from `count` to `block`.
+- With the memory store, a browser token could be used again and again when
+  `fingerprint.maxAgeMs` + 2 x `clockSkewMs` exceeded 24.8 days: the timer that forgets
+  used tokens overflowed. Such a config is now refused.
+- With the memory store, a `windowDuration` above 24.8 days turned its limit off, for the
+  same reason. It is now refused.
+- The browser client no longer changes `error.stack` for the whole page: it was not a
+  string anymore once a token was built, which can break error reporters. Rebuild your
+  frontend to get the fix.
+
+### Tests
+
+- Oversized values (200 KB and 1 MB) in the form fields, the headers and the browser
+  token must be handled in less than 100 ms.
+
 ## 0.2.0-beta.1 (2026-12-27)
 
 **Upgrading from 0.1:** nothing to change if your config is valid. The new options are

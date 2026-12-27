@@ -104,6 +104,8 @@ const EXTRACTORS: Record<keyof SentinelDetections, Extractor> = {
     unreadableShare: Math.round(unreadableShare(p.signals) * 100) / 100,
   }),
   aiAgent: (p) => ({ agents: p.agents }),
+  // The IP of the request is in the log line, the other one is only known hashed
+  ipMismatch: () => ({ challenge: 'given to another IP address' }),
 }
 
 function clipDeep(value: Record<string, unknown>): Record<string, unknown> {

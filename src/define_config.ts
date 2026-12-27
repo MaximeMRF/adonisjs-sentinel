@@ -1,4 +1,5 @@
 import string from '@adonisjs/core/helpers/string'
+import { SERVER_CLOCK_DRIFT_MS } from './challenge.js'
 import { RULE_NAMES } from './fpscanner/rules.js'
 import type { SentinelConfig, SentinelConfigInput, SentinelDetections } from './types.js'
 
@@ -7,6 +8,15 @@ import type { SentinelConfig, SentinelConfigInput, SentinelDetections } from './
  * in production.
  */
 export const DEFAULT_FINGERPRINT_KEY = '__DEFAULT_FPSCANNER_KEY__'
+
+/**
+ * Longest time the memory store can keep a counter, a block or a used token: it
+ * relies on the timers of Node.js, which fire at once above 2^31 - 1 ms (24.8
+ * days). The limits would never be reached, and used tokens accepted again.
+ * Whatever the store: the counters go to memory when Redis is down.
+ */
+const MAX_STORE_SECONDS = 2_147_483
+const MAX_NONCE_MS = MAX_STORE_SECONDS * 1000
 
 const DEFAULTS: SentinelConfig = {
   // Logs what would have been blocked: switch to 'block' once the logs
@@ -48,6 +58,12 @@ const DEFAULTS: SentinelConfig = {
     maxTokensPerIp: 30,
     windowDuration: '1 min',
     blockDuration: '1 min',
+    challenge: {
+      enabled: false,
+      maxAgeMs: 120_000,
+      // Above maxTokensPerIp: the client may ask for more than it uses
+      maxPerIp: 120,
+    },
   },
   beacon: {
     maxPerIp: 30,
@@ -78,6 +94,7 @@ const DETECTION_RULES: (keyof SentinelDetections)[] = [
   'userAgentMismatch',
   'incompleteSignals',
   'aiAgent',
+  'ipMismatch',
 ]
 
 type Section = Exclude<keyof SentinelConfig, 'mode' | 'limiterStore' | 'skip'>
@@ -122,6 +139,10 @@ function assertKnownOptions(config: SentinelConfigInput) {
     const known = [...Object.keys(DEFAULTS[section]), ...OPTIONAL[section]]
     check(`${section}.`, config[section], known)
   }
+  check('fingerprint.challenge.', config.fingerprint?.challenge, [
+    ...Object.keys(DEFAULTS.fingerprint.challenge),
+    'mode',
+  ])
 }
 
 /**
@@ -146,7 +167,10 @@ export function defineConfig(config: SentinelConfigInput = {}): SentinelConfig {
     skip: config.skip,
     login: withDefaults(DEFAULTS.login, config.login),
     signup: withDefaults(DEFAULTS.signup, config.signup),
-    fingerprint: withDefaults(DEFAULTS.fingerprint, config.fingerprint),
+    fingerprint: {
+      ...withDefaults(DEFAULTS.fingerprint, config.fingerprint as SentinelConfig['fingerprint']),
+      challenge: withDefaults(DEFAULTS.fingerprint.challenge, config.fingerprint?.challenge),
+    },
     beacon: withDefaults(DEFAULTS.beacon, config.beacon),
     leakedPasswords: withDefaults(DEFAULTS.leakedPasswords, config.leakedPasswords),
     logging: withDefaults(DEFAULTS.logging, config.logging),
@@ -213,6 +237,7 @@ function assertModes(config: SentinelConfig) {
     'login.mode': config.login.mode,
     'signup.mode': config.signup.mode,
     'fingerprint.mode': config.fingerprint.mode,
+    'fingerprint.challenge.mode': config.fingerprint.challenge.mode,
     'beacon.mode': config.beacon.mode,
     'leakedPasswords.mode': config.leakedPasswords.mode,
   }
@@ -237,6 +262,7 @@ function assertLimits({ login, signup, fingerprint, beacon }: SentinelConfig) {
     'signup.maxFailedSignupsPerIp': signup.maxFailedSignupsPerIp,
     'signup.maxSignupsPerDevice': signup.maxSignupsPerDevice,
     'fingerprint.maxTokensPerIp': fingerprint.maxTokensPerIp,
+    'fingerprint.challenge.maxPerIp': fingerprint.challenge.maxPerIp,
     'beacon.maxPerIp': beacon.maxPerIp,
   }
   for (const [name, limit] of Object.entries(limits)) {
@@ -245,6 +271,21 @@ function assertLimits({ login, signup, fingerprint, beacon }: SentinelConfig) {
         `[Sentinel] ${name} must be an integer of 1 or more, or false to turn it off, not ${received(limit)}`
       )
     }
+  }
+
+  // The client asks for one challenge per token: a lower limit would refuse
+  // people that `maxTokensPerIp` lets in (an office behind one IP...)
+  const { enabled, challenge, maxTokensPerIp } = fingerprint
+  if (
+    enabled &&
+    challenge.enabled &&
+    maxTokensPerIp !== false &&
+    challenge.maxPerIp !== false &&
+    challenge.maxPerIp < maxTokensPerIp
+  ) {
+    throw new Error(
+      `[Sentinel] fingerprint.challenge.maxPerIp (${challenge.maxPerIp}) must not be below fingerprint.maxTokensPerIp (${maxTokensPerIp}): each token needs its challenge. Raise it, or set it to false`
+    )
   }
 }
 
@@ -264,6 +305,7 @@ function assertTypes({
     'login.rateLimit': login.rateLimit,
     'signup.blockDisposableEmails': signup.blockDisposableEmails,
     'fingerprint.enabled': fingerprint.enabled,
+    'fingerprint.challenge.enabled': fingerprint.challenge.enabled,
     'leakedPasswords.enabled': leakedPasswords.enabled,
     'logging.enabled': logging.enabled,
     'logging.evidence': logging.evidence,
@@ -323,6 +365,19 @@ function assertTypes({
       throw new Error(`[Sentinel] ${name} must be a number of milliseconds, 0 or more`)
     }
   }
+  if (fingerprint.maxAgeMs + 2 * fingerprint.clockSkewMs > MAX_NONCE_MS) {
+    throw new Error(
+      `[Sentinel] fingerprint.maxAgeMs + 2 x fingerprint.clockSkewMs must not exceed ${MAX_NONCE_MS} ms (24.8 days): used tokens could not be remembered that long`
+    )
+  }
+  // Below a second (120 meant as seconds...), real users would be refused
+  const { maxAgeMs } = fingerprint.challenge
+  const longest = MAX_NONCE_MS - SERVER_CLOCK_DRIFT_MS
+  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1000 || maxAgeMs > longest) {
+    throw new Error(
+      `[Sentinel] fingerprint.challenge.maxAgeMs must be a number of milliseconds, from 1000 to ${longest} (24.8 days)`
+    )
+  }
 }
 
 /**
@@ -370,6 +425,11 @@ function assertDuration(name: string, duration: string | number, min: number) {
   if (!Number.isFinite(seconds) || seconds < min) {
     throw new Error(
       `[Sentinel] ${name}: invalid duration ${JSON.stringify(duration)}. Use seconds or an expression like '15 mins', '1 hour', '1h'`
+    )
+  }
+  if (seconds > MAX_STORE_SECONDS) {
+    throw new Error(
+      `[Sentinel] ${name}: ${JSON.stringify(duration)} is too long, the limit is ${MAX_STORE_SECONDS} seconds (24.8 days): the memory store could not count that long`
     )
   }
 }

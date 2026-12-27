@@ -1,12 +1,22 @@
 import { test } from '@japa/runner'
 import { createSentinel } from '../client/index.js'
+import { challengeRequest } from '../client/challenge.js'
 import { inertiaRequestHandler } from '../client/inertia.js'
 import { agents } from '../client/agents.js'
+import { cdp } from '../client/fpscanner/signals/cdp.js'
 import { encryptPayload } from '../client/token.js'
 import { SUMMARIZER_TIMEOUT_MS, ai } from '../client/fpscanner/signals/ai.js'
 import { multimediaDevices } from '../client/fpscanner/signals/multimediaDevices.js'
-import { detectBot, parseFingerprint } from '../src/fingerprint.js'
-import { KEY, USER_AGENT, browserSignals } from './helpers.js'
+import { decryptFingerprint, detectBot, parseFingerprint } from '../src/fingerprint.js'
+import {
+  KEY,
+  USER_AGENT,
+  browserSignals,
+  createContext,
+  createSentinel as serverSentinel,
+  protect,
+  run,
+} from './helpers.js'
 
 test.group('Browser client', () => {
   test('tokens of the client are read by the server', async ({ assert }) => {
@@ -41,6 +51,21 @@ test.group('Browser client', () => {
     // Markers of a signal that could not be read stay valid
     assert.isNotNull(await parse((s) => (s.browser.extensions.bitmask = 'ERROR')))
     assert.isNotNull(await parse((s) => (s.locale.internationalization.timezone = 'ERROR')))
+  })
+
+  test('the CDP check leaves the errors of the page as they were', ({ assert, cleanup }) => {
+    const before = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace')
+    cleanup(() => {
+      if (before) Object.defineProperty(Error, 'prepareStackTrace', before)
+      else delete (Error as any).prepareStackTrace
+    })
+    cdp()
+    assert.deepEqual(Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace'), before)
+
+    const custom = () => 'of the page'
+    ;(Error as any).prepareStackTrace = custom
+    cdp()
+    assert.strictEqual((Error as any).prepareStackTrace, custom)
   })
 
   test('compresses the signals to fit in a header', async ({ assert }) => {
@@ -174,6 +199,162 @@ test.group('Browser client | Multimedia devices', (group) => {
   test('refuses the keys of enumerateDevices()', async ({ assert }) => {
     // The shape the client sent before the fix: the server only knows its own keys
     assert.isNull(await parse({ audiooutput: 'NA', audioinput: 'NA', videoinput: 'NA' }))
+  })
+})
+
+test.group('Browser client | challenge', (group) => {
+  const originalFetch = globalThis.fetch
+  const originalWarn = console.warn
+  let warnings: unknown[][] = []
+  let requests: { url: string; init: RequestInit }[] = []
+
+  group.each.setup(() => {
+    warnings = []
+    requests = []
+    console.warn = (...args: unknown[]) => warnings.push(args)
+    return () => {
+      globalThis.fetch = originalFetch
+      console.warn = originalWarn
+    }
+  })
+
+  const answer = (respond: (init: RequestInit) => Response | Promise<Response>) => {
+    globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
+      requests.push({ url, init })
+      return respond(init)
+    }) as typeof fetch
+  }
+  const ask = (timeoutMs = 3000) =>
+    challengeRequest('/_sentinel/challenge', timeoutMs) as Promise<
+      { challenge: string; nonce: string } | undefined
+    >
+
+  test('reads the challenge and its nonce, past any cache', async ({ assert }) => {
+    answer(() => Response.json({ challenge: 'v1.a.b', nonce: 'c'.repeat(32), other: 1 }))
+
+    assert.deepEqual(await ask(), { challenge: 'v1.a.b', nonce: 'c'.repeat(32) })
+    assert.equal(requests[0].url, '/_sentinel/challenge')
+    assert.equal(requests[0].init.cache, 'no-store')
+    assert.isUndefined(requests[0].init.method)
+    assert.lengthOf(warnings, 0)
+  })
+
+  test('a 204 means challenges are off on the server: no warning', async ({ assert }) => {
+    answer(() => new Response(null, { status: 204 }))
+    assert.isUndefined(await ask())
+    assert.lengthOf(warnings, 0)
+  })
+
+  test('a broken route never rejects, and says why', async ({ assert }) => {
+    const broken: (() => Response)[] = [
+      () => new Response('Not found', { status: 404 }),
+      () => new Response(null, { status: 429 }),
+      () => new Response('<html>login page</html>'),
+      () => Response.json({ hello: 'world' }),
+      () => Response.json(null),
+      () => {
+        throw new TypeError('Failed to fetch')
+      },
+    ]
+    for (const respond of broken) {
+      answer(respond)
+      assert.isUndefined(await ask())
+    }
+    assert.lengthOf(warnings, broken.length)
+  })
+
+  test('a slow route is given up, and its request aborted', async ({ assert }) => {
+    answer(() => new Promise<Response>(() => {}))
+    const start = performance.now()
+
+    assert.isUndefined(await ask(50))
+    assert.isBelow(performance.now() - start, 1000)
+    assert.isTrue(requests[0].init.signal!.aborted)
+  })
+
+  test('createSentinel puts the challenge in its tokens, not in the beacon', async ({
+    assert,
+    cleanup,
+  }) => {
+    const names = ['document', 'location'] as const
+    const original = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
+    const define = (name: string, value: unknown) =>
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    define('document', { readyState: 'complete', cookie: '' })
+    define('location', { pathname: '/login' })
+    cleanup(() => {
+      for (const [i, name] of names.entries()) {
+        if (original[i]) Object.defineProperty(globalThis, name, original[i])
+        else delete (globalThis as any)[name]
+      }
+    })
+    const read = (token: string) => JSON.parse(decryptFingerprint(token, KEY))
+    const nonce = 'c'.repeat(32)
+    answer(() => Response.json({ challenge: 'v1.a.b', nonce }))
+
+    const client = createSentinel({ key: KEY, challengeUrl: '/_sentinel/challenge' })
+    const headers = await client.headers()
+    assert.containSubset(read(headers['x-fp-token']), { challenge: 'v1.a.b', nonce })
+    assert.deepEqual(
+      requests.map(({ url }) => url),
+      ['/_sentinel/challenge']
+    )
+
+    await client.beacon('/_sentinel')
+    assert.equal(requests[1].url, '/_sentinel')
+    const beacon = new Headers(requests[1].init.headers).get('x-fp-token')!
+    assert.notProperty(read(beacon), 'challenge')
+
+    // Without the option: no request, no challenge
+    const plain = read(await createSentinel({ key: KEY }).token())
+    assert.notProperty(plain, 'challenge')
+    assert.lengthOf(requests, 2)
+
+    // A route that never answers: the token still leaves in time, without it
+    answer(() => new Promise<Response>(() => {}))
+    const slow = createSentinel({ key: KEY, challengeUrl: '/slow', timeoutMs: 1000 })
+    assert.notProperty(read(await slow.token()), 'challenge')
+
+    // A slow network: an answer after half of the time is still used
+    answer(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 900))
+      return Response.json({ challenge: 'v1.a.b', nonce })
+    })
+    const late = createSentinel({ key: KEY, challengeUrl: '/late', timeoutMs: 1500 })
+    assert.containSubset(read(await late.token()), { challenge: 'v1.a.b', nonce })
+
+    // A short `timeoutMs` still leaves time for the route
+    answer(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return Response.json({ challenge: 'v1.a.b', nonce })
+    })
+    const short = createSentinel({ key: KEY, challengeUrl: '/short', timeoutMs: 280 })
+    assert.containSubset(read(await short.token()), { challenge: 'v1.a.b', nonce })
+  })
+
+  test('the server accepts the token built with its challenge', async ({ assert }) => {
+    const server = serverSentinel({
+      fingerprint: { enabled: true, encryptionKey: KEY, challenge: { enabled: true } },
+    })
+    answer(async (init) => {
+      const ctx = createContext({ headers: init.headers as Record<string, string> })
+      await run(protect(server, 'challenge'), ctx)
+      return Response.json(ctx.response.getBody())
+    })
+    const token = await encryptPayload(
+      {
+        time: 0,
+        nonce: 'd'.repeat(32),
+        agents: [],
+        signals: browserSignals(),
+        ...(await ask()),
+      },
+      KEY
+    )
+    const headers = { 'x-fp-token': token, 'user-agent': USER_AGENT }
+    assert.isTrue(await run(protect(server), createContext({ headers })))
+    // Still fits in a header behind nginx
+    assert.isBelow(token.length, 4096)
   })
 })
 
