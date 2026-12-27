@@ -116,7 +116,10 @@ test.group('defineConfig', () => {
       ],
       [{ fingerprint: { challenge: { mode: 'Block' } } }, /challenge\.mode must be/],
       [{ fingerprint: { challenge: { maxAgeMs: 120 } } }, /challenge\.maxAgeMs .* from 1000/],
-      [{ fingerprint: { challenge: { maxAgeMs: 86_400_001 } } }, /to 86400000 \(24 hours\)/],
+      [{ fingerprint: { challenge: { maxAgeMs: 2_147_478_001 } } }, /to 2147478000 \(24\.8 days\)/],
+      [{ fingerprint: { maxAgeMs: 2_147_483_001, clockSkewMs: 0 } }, /must not exceed 2147483000/],
+      // The skew counts twice
+      [{ fingerprint: { maxAgeMs: 0, clockSkewMs: 1_073_741_501 } }, /2 x fingerprint\.clockSkew/],
       [{ fingerprint: { challenge: { maxPerIp: 0 } } }, /challenge\.maxPerIp must be an integer/],
       [{ skip: true }, /skip must be a function/],
       [{ login: { maxAttemptsPerIp: '20' } }, /maxAttemptsPerIp .* not "20" \(string\)/],

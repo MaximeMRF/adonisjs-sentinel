@@ -5,13 +5,16 @@ minor version may contain breaking changes.
 
 ## Unreleased
 
-**Upgrading from 0.2:** nothing to change, the challenge is off by default.
+**Upgrading from 0.2:** nothing to change, unless your browser tokens are valid for more
+than 24 days (see Breaking). The challenge is off by default.
 
 ### Breaking
 
 - New members in exported types: `ipMismatch` in `SentinelDetections`, `'challenge'` in
   `SentinelRoute` and `fingerprint.challenge` in `SentinelConfig` (the config returned by
   `defineConfig()`, not the one you write). Code that lists every case must handle them.
+- `fingerprint.maxAgeMs` + 2 x `fingerprint.clockSkewMs` above 24.8 days is now an error
+  at boot and on `reload()`. The defaults are 11 minutes in total.
 
 ### Added
 
@@ -26,6 +29,9 @@ minor version may contain breaking changes.
 
 - A browser token already used can no longer be accepted once more after `reload()`
   switches the browser check from `count` to `block`.
+- With the memory store, a browser token could be used again and again when
+  `fingerprint.maxAgeMs` + 2 x `clockSkewMs` exceeded 24.8 days: the timer that forgets
+  used tokens overflowed. Such a config is now refused.
 - The browser client no longer changes `error.stack` for the whole page: it was not a
   string anymore once a token was built, which can break error reporters. Rebuild your
   frontend to get the fix.

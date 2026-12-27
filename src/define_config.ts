@@ -1,4 +1,5 @@
 import string from '@adonisjs/core/helpers/string'
+import { SERVER_CLOCK_DRIFT_MS } from './challenge.js'
 import { RULE_NAMES } from './fpscanner/rules.js'
 import type { SentinelConfig, SentinelConfigInput, SentinelDetections } from './types.js'
 
@@ -8,7 +9,12 @@ import type { SentinelConfig, SentinelConfigInput, SentinelDetections } from './
  */
 export const DEFAULT_FINGERPRINT_KEY = '__DEFAULT_FPSCANNER_KEY__'
 
-const DAY_MS = 86_400_000
+/**
+ * Longest time the memory store can keep a used token: it relies on the timers
+ * of Node.js, which fire at once above 2^31 - 1 ms (24.8 days). The token would
+ * be forgotten, then accepted again. In whole seconds, as the limiter counts.
+ */
+const MAX_NONCE_MS = 2_147_483_000
 
 const DEFAULTS: SentinelConfig = {
   // Logs what would have been blocked: switch to 'block' once the logs
@@ -357,13 +363,17 @@ function assertTypes({
       throw new Error(`[Sentinel] ${name} must be a number of milliseconds, 0 or more`)
     }
   }
-  // Below a second (120 meant as seconds...), real users would be refused. And
-  // the memory store forgets at once what it must keep for more than 24 days:
-  // a used challenge would be accepted again
-  const { maxAgeMs } = fingerprint.challenge
-  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1000 || maxAgeMs > DAY_MS) {
+  if (fingerprint.maxAgeMs + 2 * fingerprint.clockSkewMs > MAX_NONCE_MS) {
     throw new Error(
-      `[Sentinel] fingerprint.challenge.maxAgeMs must be a number of milliseconds, from 1000 to ${DAY_MS} (24 hours)`
+      `[Sentinel] fingerprint.maxAgeMs + 2 x fingerprint.clockSkewMs must not exceed ${MAX_NONCE_MS} ms (24.8 days): used tokens could not be remembered that long`
+    )
+  }
+  // Below a second (120 meant as seconds...), real users would be refused
+  const { maxAgeMs } = fingerprint.challenge
+  const longest = MAX_NONCE_MS - SERVER_CLOCK_DRIFT_MS
+  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1000 || maxAgeMs > longest) {
+    throw new Error(
+      `[Sentinel] fingerprint.challenge.maxAgeMs must be a number of milliseconds, from 1000 to ${longest} (24.8 days)`
     )
   }
 }

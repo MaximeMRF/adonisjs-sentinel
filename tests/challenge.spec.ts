@@ -444,6 +444,23 @@ test.group('Challenge | protected routes', () => {
     assert.deepEqual(await durationWith(1_800_000), [1805])
   })
 
+  test('a used token is remembered with the longest ages allowed', async ({ assert }) => {
+    const longest = { maxAgeMs: 2_147_483_000, clockSkewMs: 0 }
+    const plain = createSentinel({
+      fingerprint: { enabled: true, encryptionKey: KEY, ...longest },
+    })
+    const challenged = withChallenge({ maxAgeMs: 2_147_478_000 })
+    for (const [sentinel, token] of [
+      [plain, { nonce: 'a'.repeat(32) }],
+      [challenged, await challengeOf(challenged)],
+    ] as [Sentinel, TokenInput][]) {
+      assert.isTrue(await outcome(sentinel, token))
+      // Above the limit, the timer of the store fires after 1 ms
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.equal(await outcome(sentinel, token), 'E_FP_TOKEN_REPLAYED')
+    }
+  })
+
   test('the mode follows the browser check, then the global one', ({ assert }) => {
     const mode = (challenge?: SentinelMode, fingerprint?: SentinelMode, global?: SentinelMode) =>
       withChallenge({ mode: challenge }, { mode: global, fingerprint: { mode: fingerprint } })
