@@ -68,6 +68,31 @@ test.group('defineConfig', () => {
     assert.deepEqual(defineConfig(config), config)
   })
 
+  test('refuses durations the memory store cannot count', ({ assert }) => {
+    const options = [
+      ['login', 'windowDuration'],
+      ['login', 'blockDuration'],
+      ['signup', 'windowDuration'],
+      ['signup', 'deviceWindowDuration'],
+      ['signup', 'blockDuration'],
+      ['fingerprint', 'windowDuration'],
+      ['fingerprint', 'blockDuration'],
+      ['beacon', 'windowDuration'],
+      ['beacon', 'blockDuration'],
+    ]
+    for (const [section, option] of options) {
+      const config = (value: string | number) => ({ [section]: { [option]: value } })
+      for (const value of ['30 days', 2_147_484]) {
+        assert.throws(
+          () => defineConfig(config(value)),
+          new RegExp(`${section}\\.${option}: .* is too long`)
+        )
+      }
+      defineConfig(config('24 days'))
+      defineConfig(config(2_147_483))
+    }
+  })
+
   test('refuses fewer challenges than tokens, once challenges are on', ({ assert }) => {
     const config = (enabled: boolean, maxPerIp?: number | false) => ({
       fingerprint: {

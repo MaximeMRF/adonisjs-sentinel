@@ -5,8 +5,8 @@ minor version may contain breaking changes.
 
 ## Unreleased
 
-**Upgrading from 0.2:** nothing to change, unless your browser tokens are valid for more
-than 24 days (see Breaking). The challenge is off by default.
+**Upgrading from 0.2:** nothing to change, unless a duration of your config is above 24.8
+days (see Breaking). The challenge is off by default.
 
 ### Breaking
 
@@ -15,6 +15,9 @@ than 24 days (see Breaking). The challenge is off by default.
   `defineConfig()`, not the one you write). Code that lists every case must handle them.
 - `fingerprint.maxAgeMs` + 2 x `fingerprint.clockSkewMs` above 24.8 days is now an error
   at boot and on `reload()`. The defaults are 11 minutes in total.
+- Every `windowDuration`, `deviceWindowDuration` and `blockDuration` above 24.8 days
+  (`'30 days'`) is now an error too, whatever the store: the counters go to memory when
+  Redis is down.
 
 ### Added
 
@@ -32,6 +35,8 @@ than 24 days (see Breaking). The challenge is off by default.
 - With the memory store, a browser token could be used again and again when
   `fingerprint.maxAgeMs` + 2 x `clockSkewMs` exceeded 24.8 days: the timer that forgets
   used tokens overflowed. Such a config is now refused.
+- With the memory store, a `windowDuration` above 24.8 days turned its limit off, for the
+  same reason. It is now refused.
 - The browser client no longer changes `error.stack` for the whole page: it was not a
   string anymore once a token was built, which can break error reporters. Rebuild your
   frontend to get the fix.

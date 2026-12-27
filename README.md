@@ -279,7 +279,7 @@ export default defineConfig({
 })
 ```
 
-Durations are read like in `@adonisjs/limiter`: seconds, or an expression such as `'15 mins'`, `'1 hour'` or `'1h'`. They are checked when the app boots: a typo such as `'30 minz'` stops the boot instead of failing the first request on that route. So do an unknown option, a wrong mode and an invalid limit.
+Durations are read like in `@adonisjs/limiter`: seconds, or an expression such as `'15 mins'`, `'1 hour'` or `'1h'`. They are checked when the app boots: a typo such as `'30 minz'` stops the boot instead of failing the first request on that route. So do an unknown option, a wrong mode and an invalid limit. The longest duration is 24.8 days (`'30 days'` is refused): the memory store, also used when Redis is down, cannot count longer.
 
 ### Reloading the config without a restart
 

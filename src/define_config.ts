@@ -10,11 +10,13 @@ import type { SentinelConfig, SentinelConfigInput, SentinelDetections } from './
 export const DEFAULT_FINGERPRINT_KEY = '__DEFAULT_FPSCANNER_KEY__'
 
 /**
- * Longest time the memory store can keep a used token: it relies on the timers
- * of Node.js, which fire at once above 2^31 - 1 ms (24.8 days). The token would
- * be forgotten, then accepted again. In whole seconds, as the limiter counts.
+ * Longest time the memory store can keep a counter, a block or a used token: it
+ * relies on the timers of Node.js, which fire at once above 2^31 - 1 ms (24.8
+ * days). The limits would never be reached, and used tokens accepted again.
+ * Whatever the store: the counters go to memory when Redis is down.
  */
-const MAX_NONCE_MS = 2_147_483_000
+const MAX_STORE_SECONDS = 2_147_483
+const MAX_NONCE_MS = MAX_STORE_SECONDS * 1000
 
 const DEFAULTS: SentinelConfig = {
   // Logs what would have been blocked: switch to 'block' once the logs
@@ -423,6 +425,11 @@ function assertDuration(name: string, duration: string | number, min: number) {
   if (!Number.isFinite(seconds) || seconds < min) {
     throw new Error(
       `[Sentinel] ${name}: invalid duration ${JSON.stringify(duration)}. Use seconds or an expression like '15 mins', '1 hour', '1h'`
+    )
+  }
+  if (seconds > MAX_STORE_SECONDS) {
+    throw new Error(
+      `[Sentinel] ${name}: ${JSON.stringify(duration)} is too long, the limit is ${MAX_STORE_SECONDS} seconds (24.8 days): the memory store could not count that long`
     )
   }
 }
